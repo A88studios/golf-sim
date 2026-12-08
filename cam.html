@@ -1,0 +1,719 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d1f16">
+<title>Pocket Golf Sim Camera</title>
+<style>
+  :root { --bg: #0d1f16; --panel: rgba(9, 22, 15, 0.86); --ink: #f2f7f3; --muted: #a9c0b1; --accent: #ffd34d; --good: #5fe08a; --bad: #ff6b5e; --line: rgba(255,255,255,.16); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--ink); font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  [hidden] { display: none !important; }
+  button { font: inherit; color: inherit; }
+  /* Setup */
+  #setup { position: fixed; inset: 0; overflow-y: auto; background: var(--bg); padding: max(20px, env(safe-area-inset-top)) 18px 28px; }
+  #setup .wrap { max-width: 520px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 6px 0 4px; letter-spacing: -.01em; }
+  .lead { color: var(--muted); margin: 0 0 18px; }
+  .lbl { font-weight: 700; margin: 18px 0 8px; display: block; }
+  .roles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .roles button, .seg button { border: 2px solid var(--line); background: rgba(255,255,255,.05); border-radius: 16px; padding: 14px 10px; text-align: left; }
+  .roles button b { display: block; font-size: 18px; }
+  .roles button small { color: var(--muted); }
+  .roles button.on, .seg button.on { border-color: var(--accent); background: rgba(255,211,77,.12); }
+  .seg { display: flex; gap: 8px; flex-wrap: wrap; }
+  .seg button { padding: 10px 14px; border-radius: 12px; }
+  input[type=text], input[type=number], select { font: 700 22px/1 system-ui, sans-serif; color: var(--ink); background: rgba(255,255,255,.07); border: 2px solid var(--line); border-radius: 12px; padding: 12px 14px; width: 100%; }
+  #code { letter-spacing: .3em; text-transform: uppercase; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .hint { color: var(--muted); font-size: 14px; margin: 6px 0 0; }
+  .big { display: block; width: 100%; margin-top: 22px; padding: 16px; border: 0; border-radius: 16px; background: var(--accent); color: #1b1600; font-weight: 800; font-size: 19px; }
+  .err { color: var(--bad); }
+  details { margin-top: 18px; color: var(--muted); }
+  details summary { cursor: pointer; font-weight: 700; color: var(--ink); }
+  /* Live */
+  #live { position: fixed; inset: 0; }
+  #video, #ov { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #video { object-fit: contain; background: #000; }
+  #top { position: absolute; left: 0; right: 0; top: 0; padding: max(8px, env(safe-area-inset-top)) 12px 8px; display: flex; gap: 8px; align-items: center; background: linear-gradient(#000c, #0000); font-size: 14px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); display: inline-block; margin-right: 6px; }
+  .dot.on { background: var(--good); }
+  #top .sp { flex: 1; }
+  #status { position: absolute; left: 50%; top: calc(max(8px, env(safe-area-inset-top)) + 40px); transform: translateX(-50%); padding: 10px 18px; border-radius: 999px; background: var(--panel); font-weight: 800; font-size: 18px; white-space: nowrap; border: 2px solid var(--line); }
+  #status.ready { border-color: var(--good); color: var(--good); }
+  #status.shot { border-color: var(--accent); color: var(--accent); }
+  #tvline { position: absolute; left: 50%; transform: translateX(-50%); top: calc(max(8px, env(safe-area-inset-top)) + 92px); font-size: 14px; color: var(--muted); background: #0008; padding: 4px 10px; border-radius: 8px; white-space: nowrap; }
+  #bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 10px max(10px, env(safe-area-inset-bottom)); display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; background: linear-gradient(#0000, #000d); }
+  #bar button { min-width: 58px; height: 52px; padding: 0 12px; border-radius: 14px; border: 2px solid var(--line); background: var(--panel); font-weight: 700; font-size: 15px; }
+  #bar button.acc { border-color: var(--accent); color: var(--accent); }
+  #zoomRow { position: absolute; right: 12px; top: 120px; bottom: 120px; display: flex; align-items: center; }
+  #zoom { writing-mode: vertical-lr; direction: rtl; height: 60%; }
+  #calib { position: absolute; left: 12px; right: 12px; top: calc(max(8px, env(safe-area-inset-top)) + 128px); background: var(--panel); border: 2px solid var(--accent); border-radius: 16px; padding: 14px 16px; text-align: center; font-weight: 700; }
+  #calib .seg { justify-content: center; margin-top: 10px; }
+  #toast { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); background: var(--panel); padding: 10px 16px; border-radius: 12px; max-width: 92%; text-align: center; transition: opacity .3s; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="setup">
+  <div class="wrap">
+    <h1>Pocket Golf Sim camera</h1>
+    <p class="lead">Use this on the phone beside you and on the tablet in front. Both watch the yellow foam ball and send each shot to the TV.</p>
+    <span class="lbl">This device is the</span>
+    <div class="roles" id="roles">
+      <button data-v="side"><b>Side camera</b><small>Launch angle, ball speed, strike. Best on the S23.</small></button>
+      <button data-v="front"><b>Front camera</b><small>Start direction left or right. Tablet or an old phone.</small></button>
+    </div>
+    <span class="lbl">TV code</span>
+    <input type="text" id="code" maxlength="4" autocomplete="off" autocapitalize="characters" placeholder="ABCD">
+    <p class="hint">Shown on the TV's start screen.</p>
+    <div id="frontOpts">
+      <span class="lbl">Where this camera sits</span>
+      <div class="seg" id="facing"><button data-v="golfer">In front, facing me</button><button data-v="target">Behind me, facing the target</button></div>
+    </div>
+    <details>
+      <summary>More settings</summary>
+      <div class="row2" style="margin-top:10px">
+        <div><span class="lbl">Ball size (mm)</span><input type="number" id="ballD" step="0.5" min="30" max="80"></div>
+        <div><span class="lbl">Field of view (°)</span><input type="number" id="hfov" step="1" min="30" max="120"></div>
+      </div>
+      <p class="hint">Ball size: a foam practice ball is usually about the size of a real one (42.7 mm). Field of view only matters for the front camera; 66° suits most phones and tablets on 1× zoom.</p>
+    </details>
+    <button class="big" id="go">Start camera</button>
+    <p class="hint err" id="err" hidden></p>
+    <p class="hint">No-ball and compare modes (picked on the TV): put a strip of pink tape on the back of the club head.</p>
+    <p class="hint">Tips: lots of light, the phone low at about ball height and about 2 m away, square to the line. Zoom so the picture covers roughly 5 ft around the ball.</p>
+  </div>
+</div>
+
+<div id="live" hidden>
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="ov"></canvas>
+  <div id="top"><span><span class="dot" id="linkDot"></span><span id="linkTxt">Connecting…</span></span><span class="sp"></span><span id="roleTxt"></span><span id="fpsTxt"></span></div>
+  <div id="status">Starting camera…</div>
+  <div id="tvline" hidden></div>
+  <div id="zoomRow" hidden><input type="range" id="zoom" aria-label="Zoom"></div>
+  <div id="calib" hidden></div>
+  <div id="toast" style="opacity:0"></div>
+  <div id="bar">
+    <button id="bCal" class="acc">Calibrate</button>
+    <button data-c="clubDown">Club −</button>
+    <button data-c="clubUp">Club +</button>
+    <button data-c="aimL">◀ Aim</button>
+    <button data-c="aimR">Aim ▶</button>
+    <button data-c="retake">Retake</button>
+    <button data-c="next">Next</button>
+    <button id="bSpot" hidden>Set spot</button>
+    <button id="bShutter">Shutter</button>
+    <button id="bBack">⚙</button>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+// VISION-START
+// Finds a yellow foam ball in camera frames, waits for it to sit still, then catches it leaving.
+const Vision = (() => {
+  const isY = (r, g, b) => r > 95 && g > 85 && b < 0.68 * Math.min(r, g) && (r + g) * 0.5 - b > 45 && Math.abs(r - g) < 0.5 * Math.max(r, g);
+  // Pink tape on the club head: red and blue high, green low.
+  const isP = (r, g, b) => r > 140 && b > 80 && g < 0.62 * Math.min(r, b) && r > g + 70;
+  function mask(px, w, h, bg, out, test = isY) {
+    let n = 0;
+    for (let i = 0, j = 0, N = w * h; i < N; i++, j += 4) {
+      const y = !bg[i] && test(px[j], px[j + 1], px[j + 2]) ? 1 : 0;
+      out[i] = y; n += y;
+    }
+    return n;
+  }
+  function blobs(m, w, h, minN, lab, stack) {
+    lab.fill(0);
+    const out = [];
+    let id = 0;
+    for (let i = 0, N = w * h; i < N; i++) {
+      if (!m[i] || lab[i]) continue;
+      id++;
+      let sp = 0; stack[sp++] = i; lab[i] = id;
+      let n = 0, sx = 0, sy = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
+      while (sp) {
+        const k = stack[--sp], x = k % w, y = (k / w) | 0;
+        n++; sx += x; sy += y;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        if (x > 0 && m[k - 1] && !lab[k - 1]) { lab[k - 1] = id; stack[sp++] = k - 1; }
+        if (x < w - 1 && m[k + 1] && !lab[k + 1]) { lab[k + 1] = id; stack[sp++] = k + 1; }
+        if (y > 0 && m[k - w] && !lab[k - w]) { lab[k - w] = id; stack[sp++] = k - w; }
+        if (y < h - 1 && m[k + w] && !lab[k + w]) { lab[k + w] = id; stack[sp++] = k + w; }
+      }
+      if (n >= minN) out.push({ id, n, x: sx / n + 0.5, y: sy / n + 0.5, bw: x1 - x0 + 1, bh: y1 - y0 + 1 });
+    }
+    return out;
+  }
+  class Tracker {
+    constructor(w, h) {
+      this.w = w; this.h = h;
+      this.bg = new Uint8Array(w * h); this.m = new Uint8Array(w * h);
+      this.lab = new Int32Array(w * h); this.stack = new Int32Array(w * h);
+      this.opts = { putt: false, minN: 5 };
+      this.reset();
+    }
+    reset() { this.state = 'search'; this.hist = []; this.rest = null; this.recs = []; this.miss = 0; this.bg.fill(0); this.last = null; }
+    // px: RGBA bytes of a w×h frame; t: frame time in seconds. Returns an event or null.
+    frame(px, t) {
+      const { w, h } = this;
+      mask(px, w, h, this.bg, this.m);
+      const bl = blobs(this.m, w, h, 2, this.lab, this.stack);
+      this.last = bl;
+      if (this.state === 'cool') { if (t >= this.until) this.reset(); return null; }
+      if (this.state === 'search') {
+        const b = bl.filter(b => b.n >= this.opts.minN && b.bw < 2.2 * b.bh && b.bh < 2.2 * b.bw && b.n > 0.4 * b.bw * b.bh)
+          .sort((a, c) => c.n - a.n)[0];
+        if (!b) { this.hist.length = 0; return null; }
+        const p = this.hist[this.hist.length - 1];
+        if (p && Math.hypot(b.x - p.x, b.y - p.y) > 1.2) this.hist.length = 0;
+        this.hist.push(b);
+        if (this.hist.length < 12) return null;
+        const k = this.hist.length;
+        const x = this.hist.reduce((s, q) => s + q.x, 0) / k, y = this.hist.reduce((s, q) => s + q.y, 0) / k;
+        const n = this.hist.reduce((s, q) => s + q.n, 0) / k;
+        this.rest = { x, y, n, r: Math.sqrt(n / Math.PI) };
+        // Anything else yellow in view (tape, a sign) is scenery from now on.
+        for (let i = 0; i < w * h; i++) if (this.m[i] && this.lab[i] !== b.id) this.bg[i] = 1;
+        this.state = 'ready'; this.tRest = t;
+        return { type: 'ready', rest: this.rest };
+      }
+      const R = this.rest;
+      if (this.state === 'ready') {
+        const rr = Math.max(3, 1.6 * R.r);
+        let c = 0;
+        const xa = Math.max(0, Math.floor(R.x - rr)), xb = Math.min(w - 1, Math.ceil(R.x + rr));
+        const ya = Math.max(0, Math.floor(R.y - rr)), yb = Math.min(h - 1, Math.ceil(R.y + rr));
+        for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) if (this.m[y * w + x] && (x - R.x) ** 2 + (y - R.y) ** 2 <= rr * rr) c++;
+        if (c >= 0.5 * R.n) { this.tRest = t; return null; }
+        this.state = 'flight'; this.tDetect = t; this.recs = []; this.miss = 0;
+      }
+      // Flight: follow the ball until it leaves the picture or time runs out.
+      const cands = bl.filter(b => Math.hypot(b.x - R.x, b.y - R.y) > 0.9 * R.r);
+      let pick = null;
+      if (cands.length) {
+        if (!this.recs.length) pick = cands.sort((a, c) => c.n - a.n)[0];
+        else {
+          const a = this.recs[this.recs.length - 1], z = this.recs[this.recs.length - 2] || R;
+          const px_ = a.x + (a.x - z.x), py_ = a.y + (a.y - z.y);
+          pick = cands.sort((p, q) => Math.hypot(p.x - px_, p.y - py_) - Math.hypot(q.x - px_, q.y - py_))[0];
+          if (Math.hypot(pick.x - px_, pick.y - py_) > 0.45 * w) pick = null;
+        }
+      }
+      if (pick) { this.recs.push({ x: pick.x, y: pick.y, n: pick.n, bw: pick.bw, bh: pick.bh, t }); this.miss = 0; }
+      else this.miss++;
+      const maxT = this.opts.putt ? 1.2 : 0.3;
+      const done = (this.recs.length && this.miss >= 2) || this.recs.length >= 8 || t - this.tDetect > maxT || (!this.recs.length && this.miss >= 4);
+      if (!done) return null;
+      const ev = { type: 'shot', rest: R, recs: this.recs, tDetect: this.tDetect, tRest: this.tRest };
+      if (!this.recs.length) { this.reset(); return { type: 'lost' }; }
+      this.state = 'cool'; this.until = t + 1.2;
+      return ev;
+    }
+  }
+  // Side view. u: unit vector along the target line in the picture (toward the TV). ballD in metres.
+  function side(ev, u, ballD) {
+    const R = ev.rest;
+    let nx = u.y, ny = -u.x;           // perpendicular; make it point up the picture
+    if (ny > 0) { nx = -nx; ny = -ny; }
+    let sa = 0, su = 0;
+    for (const q of ev.recs) { const dx = q.x - R.x, dy = q.y - R.y; sa += dx * u.x + dy * u.y; su += dx * nx + dy * ny; }
+    const reversed = sa < 0;
+    const launch = Math.atan2(su, Math.abs(sa)) * 180 / Math.PI;
+    const mpp = ballD / (2 * R.r);
+    const rs = ev.recs;
+    let speed = null;
+    if (rs.length >= 2) {
+      const a = rs[0], b = rs[rs.length - 1];
+      speed = Math.hypot(b.x - a.x, b.y - a.y) * mpp / (b.t - a.t);
+    } else {
+      const a = rs[0], tl = (ev.tRest + ev.tDetect) / 2;
+      if (a.t - tl > 1e-3) speed = Math.hypot(a.x - R.x, a.y - R.y) * mpp / (a.t - tl);
+    }
+    return { launch, speed, reversed, frames: rs.length };
+  }
+  // Front view: positions seen by a camera on the target line. Returns the start direction in degrees
+  // (+ = right of target, from behind the ball). facing: 'golfer' (camera in front looking back) or 'target'.
+  // f: focal length in frame pixels, cx: picture centre, R: ball radius in metres, vh: horizontal ball speed
+  // from the side camera (m/s) when known.
+  function front(d, vh) {
+    const k = d.facing === 'target' ? 1 : -1;
+    const R0 = d.rest, Z0 = d.f * d.R / R0.r, X0 = (R0.x - d.cx) * Z0 / d.f;
+    const rs = d.recs;
+    if (!rs.length) return null;
+    if (vh && vh > 1) {
+      // Fit the direction (and launch moment) that best explains where the ball appeared.
+      let best = null;
+      for (let tl = d.tRest; tl <= d.tDetect + 1e-9; tl += Math.max(1e-3, (d.tDetect - d.tRest) / 10)) {
+        for (let a = -35; a <= 35; a += 0.25) {
+          const ar = a * Math.PI / 180;
+          let e = 0;
+          for (const q of rs) {
+            const s = vh * Math.max(0, q.t - tl);
+            const X = X0 + k * s * Math.sin(ar), Z = Z0 + k * s * Math.cos(ar);
+            if (Z < 0.05) { e += 1e6; continue; }
+            const xp = d.cx + d.f * X / Z;
+            e += (xp - q.x) ** 2;
+          }
+          if (!best || e < best.e) best = { e, a };
+        }
+      }
+      return { dir: best.a, how: 'speed' };
+    }
+    // Without a speed: depth from how big the ball looks (the short side of a blurred blob).
+    const q = rs[rs.length - 1];
+    const r = Math.max(0.8, Math.min(q.bw, q.bh) / 2 * 1.05);
+    const Z = d.f * d.R / r, X = (q.x - d.cx) * Z / d.f;
+    const along = k * (Z - Z0), right = k * (X - X0);
+    if (along <= 0.01) return { dir: Math.max(-35, Math.min(35, Math.sign(right) * 35 * Math.min(1, Math.abs(right) / 0.3))), how: 'rough' };
+    return { dir: Math.atan2(right, along) * 180 / Math.PI, how: 'size' };
+  }
+
+  // Watches the pink tape on the club head sweep through the hitting spot (no ball needed).
+  // spot: {x, y, r} where the ball would sit (r = ball radius in frame pixels, which sets the scale).
+  class ClubTracker {
+    constructor(w, h) {
+      this.w = w; this.h = h;
+      this.bg = new Uint8Array(w * h); this.m = new Uint8Array(w * h);
+      this.lab = new Int32Array(w * h); this.stack = new Int32Array(w * h);
+      this.opts = { putt: false, minN: 3 };
+      this.spot = null; this.axis = null;
+      this.reset();
+    }
+    reset() { this.state = 'learn'; this.learnN = 0; this.hist = []; this.bg.fill(0); this.last = null; }
+    frame(px, t) {
+      const { w, h } = this;
+      mask(px, w, h, this.bg, this.m, isP);
+      const bl = blobs(this.m, w, h, 2, this.lab, this.stack);
+      this.last = bl;
+      if (!this.spot) return null;
+      if (this.state === 'learn') {
+        // Pink things that sit still in the first moments are scenery, not the club.
+        for (let i = 0; i < w * h; i++) if (this.m[i]) this.bg[i] = 1;
+        if (++this.learnN >= 10) this.state = 'watch';
+        return null;
+      }
+      if (this.state === 'cool') { if (t >= this.until) { this.state = 'watch'; this.hist = []; } return null; }
+      const S = this.spot;
+      const b = bl.filter(q => q.n >= this.opts.minN).sort((a, c) => c.n - a.n)[0];
+      if (b) this.hist.push({ x: b.x, y: b.y, n: b.n, bw: b.bw, bh: b.bh, t });
+      while (this.hist.length && t - this.hist[0].t > 0.4) this.hist.shift();
+      const H = this.hist;
+      if (H.length < 2) return null;
+      const a = H[H.length - 2], c = H[H.length - 1];
+      const dt = c.t - a.t;
+      if (dt <= 0 || dt > 0.12) return null;
+      const mpp = (S.R || 0.02135) / S.r;   // metres per pixel from the ball's size (r is the ball's radius)
+      const v = Math.hypot(c.x - a.x, c.y - a.y) * mpp / dt;
+      if (v < (this.opts.putt ? 0.35 : 4)) return null;
+      let crossed;
+      if (this.axis) {
+        const u = this.axis, sa = (a.x - S.x) * u.x + (a.y - S.y) * u.y, sc = (c.x - S.x) * u.x + (c.y - S.y) * u.y;
+        crossed = sa < 0 && sc >= 0;
+      } else {
+        // Front view: the club passes the spot when it comes closest to it.
+        const da = Math.hypot(a.x - S.x, a.y - S.y), dc = Math.hypot(c.x - S.x, c.y - S.y);
+        const p = H[H.length - 3];
+        crossed = p && Math.hypot(p.x - S.x, p.y - S.y) > da && dc > da && da < 8 * S.r;
+        if (crossed) { this.hist = H.slice(-3); }
+      }
+      if (!crossed) return null;
+      const ev = { type: 'swing', spot: S, recs: this.hist.slice(-4), a, c, t };
+      this.state = 'cool'; this.until = t + 1.2; this.hist = [];
+      return ev;
+    }
+  }
+  // Side view of a swing: club speed, attack angle (+ = up), and how high the tape passes the ball's centre.
+  function clubSide(ev, u) {
+    const S = ev.spot, mpp = (S.R || 0.02135) / S.r, { a, c } = ev;
+    let nx = u.y, ny = -u.x;
+    if (ny > 0) { nx = -nx; ny = -ny; }
+    const along = (q) => (q.x - S.x) * u.x + (q.y - S.y) * u.y, up = (q) => (q.x - S.x) * nx + (q.y - S.y) * ny;
+    const da = along(c) - along(a), du = up(c) - up(a);
+    const speed = Math.hypot(c.x - a.x, c.y - a.y) * mpp / (c.t - a.t);
+    const attack = Math.atan2(du, Math.abs(da)) * 180 / Math.PI;
+    const f = da ? -along(a) / da : 0.5;
+    const height = (up(a) + du * f) * mpp;   // metres above (+) or below (−) the ball's centre at the spot
+    return { speed, attack, height };
+  }
+  // Front view of a swing: path in degrees (+ = out to the right of target) from how far the club moved
+  // sideways while passing the spot. v: club speed from the side camera.
+  function clubFront(ev, d, v) {
+    const { a, c } = ev;
+    if (!v) return null;
+    const k = d.facing === 'target' ? 1 : -1;
+    const Z0 = d.f * (ev.spot.R || 0.02135) / ev.spot.r;
+    const lateral = (c.x - a.x) * Z0 / d.f, forward = v * (c.t - a.t);
+    return Math.atan2(k * lateral, forward) * 180 / Math.PI;
+  }
+  return { isY, isP, mask, blobs, Tracker, ClubTracker, side, front, clubSide, clubFront };
+})();
+// VISION-END
+
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('pgsimcam.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('pgsimcam.' + k, JSON.stringify(v)); } catch (e) {} },
+};
+const cfg = {
+  role: store.get('role', 'side'),
+  code: (new URLSearchParams(location.search).get('code') || store.get('code', '')).toUpperCase(),
+  facing: store.get('facing', 'golfer'),
+  ballD: store.get('ballD', 42.7),
+  hfov: store.get('hfov', 66),
+  axis: store.get('axis', null),          // side: {x, y} unit vector in the picture, toward the TV
+  shutter: store.get('shutter', 0),       // 0 auto, 1 = 1/500 s, 2 = 1/1000 s
+};
+
+// ---------- Setup screen ----------
+function seg(id, get, set) {
+  const el = $(id);
+  const paint = () => el.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === get()));
+  el.querySelectorAll('button').forEach(b => (b.onclick = () => { set(b.dataset.v); paint(); }));
+  paint();
+}
+seg('roles', () => cfg.role, v => { cfg.role = v; $('frontOpts').hidden = v !== 'front'; });
+seg('facing', () => cfg.facing, v => (cfg.facing = v));
+$('frontOpts').hidden = cfg.role !== 'front';
+$('code').value = cfg.code;
+$('ballD').value = cfg.ballD;
+$('hfov').value = cfg.hfov;
+$('go').onclick = async () => {
+  cfg.code = $('code').value.trim().toUpperCase();
+  cfg.ballD = Number($('ballD').value) || 42.7;
+  cfg.hfov = Number($('hfov').value) || 66;
+  if (!/^[A-Z0-9]{4}$/.test(cfg.code)) return showErr('Type the 4-character code from the TV.');
+  for (const k of ['role', 'code', 'facing', 'ballD', 'hfov']) store.set(k, cfg[k]);
+  $('err').hidden = true;
+  try { await startCamera(); } catch (e) {
+    const why = e && e.name === 'NotAllowedError' ? 'Camera access was refused. Allow the camera for this site in the browser settings, then try again.' : 'The camera would not start (' + (e && (e.name || e.message) || e) + '). Close other apps using the camera and try again.';
+    return showErr(why);
+  }
+  $('setup').hidden = true; $('live').hidden = false;
+  $('roleTxt').textContent = cfg.role === 'side' ? 'Side camera · ' : 'Front camera · ';
+  connect();
+  keepAwake();
+  if (cfg.role === 'side' && !cfg.axis) setTimeout(startCalib, 600);
+};
+function showErr(t) { $('err').textContent = t; $('err').hidden = false; }
+$('bBack').onclick = () => { stopCamera(); $('live').hidden = true; $('setup').hidden = false; };
+
+let toastT = 0;
+function toast(t, ms = 2400) { const el = $('toast'); el.textContent = t; el.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => (el.style.opacity = 0), ms); }
+let wake = null;
+async function keepAwake() { try { wake = await navigator.wakeLock.request('screen'); } catch (e) {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !$('live').hidden) keepAwake(); });
+
+// ---------- Camera ----------
+const video = $('video');
+let stream = null, track = null, proc = null, pctx = null, PW = 0, PH = 0, tracker = null, clubT = null;
+let spot = store.get('spot_' + cfg.role, null), needSpot = false;
+async function startCamera() {
+  stopCamera();
+  // Ask for the fastest frame rate the camera will give a web page; fall back to anything that works.
+  const tries = [
+    { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 120 } },
+    { facingMode: { ideal: 'environment' }, frameRate: { ideal: 60 } },
+    { facingMode: { ideal: 'environment' } },
+    true,
+  ];
+  let lastErr = null;
+  for (const video of tries) {
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video }); break; } catch (e) { lastErr = e; if (e && e.name === 'NotAllowedError') break; }
+  }
+  if (!stream) throw lastErr;
+  track = stream.getVideoTracks()[0];
+  video.srcObject = stream;
+  await video.play();
+  await new Promise(r => (video.videoWidth ? r() : video.addEventListener('loadedmetadata', r, { once: true })));
+  PW = cfg.role === 'front' ? 640 : 480;
+  PH = Math.round(PW * video.videoHeight / video.videoWidth);
+  proc = document.createElement('canvas'); proc.width = PW; proc.height = PH;
+  pctx = proc.getContext('2d', { willReadFrequently: true });
+  tracker = new Vision.Tracker(PW, PH);
+  tracker.opts.putt = !!tv.putter;
+  clubT = new Vision.ClubTracker(PW, PH);
+  clubT.opts.putt = !!tv.putter;
+  applySpot();
+  setupZoom();
+  applyShutter(false);
+  loop();
+}
+function stopCamera() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; track = null; }
+function setupZoom() {
+  const caps = track.getCapabilities ? track.getCapabilities() : {};
+  const z = $('zoom');
+  if (!caps.zoom) { $('zoomRow').hidden = true; return; }
+  z.min = caps.zoom.min; z.max = caps.zoom.max; z.step = caps.zoom.step || 0.1;
+  z.value = store.get('zoom', caps.zoom.min);
+  $('zoomRow').hidden = false;
+  const apply = () => { track.applyConstraints({ advanced: [{ zoom: Number(z.value) }] }).catch(() => {}); store.set('zoom', Number(z.value)); };
+  z.oninput = apply; apply();
+}
+// A short shutter keeps a fast ball from smearing into a streak (needs plenty of light).
+const SHUTTERS = ['Auto', '1/500', '1/1000'];
+async function applyShutter(announce) {
+  const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+  $('bShutter').textContent = 'Shutter ' + SHUTTERS[cfg.shutter];
+  if (!caps.exposureMode || !caps.exposureTime) { if (announce) toast('This camera won\'t take a manual shutter here. Add more light instead.'); return; }
+  try {
+    if (cfg.shutter === 0) await track.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] });
+    else {
+      const want = cfg.shutter === 1 ? 20 : 10;   // in 100 µs steps
+      const v = Math.max(caps.exposureTime.min, Math.min(caps.exposureTime.max, want));
+      await track.applyConstraints({ advanced: [{ exposureMode: 'manual', exposureTime: v }] });
+    }
+    if (announce) toast(cfg.shutter ? `Shutter ${SHUTTERS[cfg.shutter]}: sharper ball, darker picture.` : 'Shutter back on auto.');
+  } catch (e) { if (announce) toast('The camera refused that shutter speed.'); }
+}
+$('bShutter').onclick = () => { cfg.shutter = (cfg.shutter + 1) % 3; store.set('shutter', cfg.shutter); applyShutter(true); };
+
+// ---------- Frame loop ----------
+let frames = 0, fpsT = performance.now(), lastShot = null, lastEvT = 0;
+function loop() {
+  if (!stream) return;
+  const hasRVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+  const step = (now, meta) => {
+    if (!stream) return;
+    processFrame(meta && meta.mediaTime != null ? meta.mediaTime : now / 1000);
+    hasRVFC ? video.requestVideoFrameCallback(step) : requestAnimationFrame(step);
+  };
+  hasRVFC ? video.requestVideoFrameCallback(step) : requestAnimationFrame(step);
+}
+function processFrame(t) {
+  frames++;
+  const now = performance.now();
+  if (now - fpsT > 1000) { $('fpsTxt').textContent = Math.round(frames * 1000 / (now - fpsT)) + ' fps'; frames = 0; fpsT = now; }
+  pctx.drawImage(video, 0, 0, PW, PH);
+  const img = pctx.getImageData(0, 0, PW, PH);
+  // Ball mode watches the yellow ball, no-ball mode the pink tape on the club, compare mode both at once.
+  const ballOn = tv.mode !== 'noball' || needSpot || !spot;
+  if (ballOn) { const ev = tracker.frame(img.data, t); if (ev) onEvent(ev); }
+  if (tv.mode !== 'ball' && spot && !needSpot) { const ev = clubT.frame(img.data, t); if (ev) onSwing(ev); }
+  draw();
+}
+// The ball's size sets the scale, so measure it on the full-size picture.
+function refineRest(rest) {
+  const s = video.videoWidth / PW, half = Math.max(6, rest.r * 3) * s;
+  const cx = rest.x * s, cy = rest.y * s, size = Math.ceil(half * 2);
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(video, cx - half, cy - half, size, size, 0, 0, size, size);
+  const d = g.getImageData(0, 0, size, size).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (Vision.isY(d[i], d[i + 1], d[i + 2])) n++;
+  if (n > 8) rest.r = Math.sqrt(n / Math.PI) / s;
+}
+function setStatus(t, cls) { const el = $('status'); el.textContent = t; el.className = cls || ''; }
+// The hitting spot (where the ball sits) sets the scale for club tracking.
+function applySpot() {
+  if (!clubT) return;
+  clubT.spot = spot ? { ...spot, R: cfg.ballD / 2000 } : null;
+  clubT.axis = cfg.role === 'side' ? (cfg.axis || { x: 1, y: 0 }) : null;
+  clubT.reset();
+}
+function saveSpot(rest) {
+  spot = { x: rest.x, y: rest.y, r: rest.r };
+  store.set('spot_' + cfg.role, spot);
+  applySpot();
+}
+function onSwing(ev) {
+  lastSwing = ev; lastSwingT = performance.now();
+  if (cfg.role === 'side') {
+    const r = Vision.clubSide(ev, cfg.axis || { x: 1, y: 0 });
+    if (tv.mode === 'noball') setStatus(`Club ${(r.speed * 2.237).toFixed(0)} mph · ${r.attack > 0 ? '+' : ''}${r.attack.toFixed(1)}°`, 'shot');
+    send({ t: 'shot', role: 'side', kind: 'club', clubSpeed: r.speed, attack: r.attack, height: r.height });
+  } else {
+    if (tv.mode === 'noball') setStatus('Swing seen', 'shot');
+    send({ t: 'shot', role: 'front', kind: 'club', data: { a: ev.a, c: ev.c, spot: { ...ev.spot }, f: (PW / 2) / Math.tan(cfg.hfov * Math.PI / 360), facing: cfg.facing } });
+  }
+  if (tv.mode === 'noball') setTimeout(() => setStatus('Ready: swing away', 'ready'), 1600);
+}
+function onEvent(ev) {
+  if (ev.type === 'ready') {
+    refineRest(ev.rest);
+    if (tv.mode !== 'ball') saveSpot(ev.rest);
+    if (tv.mode === 'noball') {
+      needSpot = false; tracker.reset();
+      setStatus('Spot saved: take the ball away', 'ready');
+      setTimeout(() => setStatus('Ready: swing away', 'ready'), 2500);
+      send({ t: 'status', role: cfg.role, ready: true });
+      return;
+    }
+    setStatus(tv.putter ? 'Ready: putt away' : 'Ready: swing away', 'ready');
+    send({ t: 'status', role: cfg.role, ready: true });
+    return;
+  }
+  if (ev.type === 'lost') { setStatus('Put the ball down'); send({ t: 'status', role: cfg.role, ready: false }); return; }
+  if (ev.type !== 'shot') return;
+  lastShot = ev; lastEvT = performance.now();
+  const ballD = cfg.ballD / 1000;
+  if (cfg.role === 'side') {
+    const axis = cfg.axis || { x: 1, y: 0 };
+    const r = Vision.side(ev, axis, ballD);
+    if (r.reversed) toast('The ball went the opposite way to your calibration. Tap Calibrate and redo it.', 4000);
+    if (!cfg.axis) toast('Not calibrated yet: launch angle may be off. Tap Calibrate.', 3500);
+    const minSpeed = tv.putter ? 0.25 : 2.5;
+    if (r.speed != null && r.speed < minSpeed) { setStatus('Ball moved (not a shot)'); setTimeout(() => setStatus('Put the ball down'), 1200); return; }
+    setStatus(`${r.launch.toFixed(1)}° · ${r.speed != null ? (r.speed * 2.237).toFixed(1) + ' mph' : 'speed ?'}`, 'shot');
+    send({ t: 'shot', role: 'side', launch: r.launch, speed: r.speed, frames: r.frames });
+  } else {
+    const d = { facing: cfg.facing, rest: ev.rest, recs: ev.recs, f: (PW / 2) / Math.tan(cfg.hfov * Math.PI / 360), cx: PW / 2, R: ballD / 2, tRest: ev.tRest, tDetect: ev.tDetect };
+    const est = Vision.front(d, null);
+    setStatus(`Shot: ${est ? Math.abs(est.dir).toFixed(0) + '° ' + (est.dir > 0.5 ? 'right' : est.dir < -0.5 ? 'left' : '') : ''}`, 'shot');
+    send({ t: 'shot', role: 'front', data: d });
+  }
+  setTimeout(() => { if (tracker.state !== 'ready') setStatus('Put the ball down'); }, 1600);
+}
+
+// ---------- Overlay ----------
+const ov = $('ov'), og = ov.getContext('2d');
+function videoRect() {
+  const W = ov.clientWidth, H = ov.clientHeight, vw = video.videoWidth || 16, vh = video.videoHeight || 9;
+  const s = Math.min(W / vw, H / vh);
+  return { W, H, s: s * vw / PW, ox: (W - vw * s) / 2, oy: (H - vh * s) / 2 };
+}
+const toScr = (r, x, y) => [r.ox + x * r.s, r.oy + y * r.s];
+function draw() {
+  const dpr = Math.min(2, devicePixelRatio || 1), r = videoRect();
+  if (ov.width !== Math.round(r.W * dpr)) { ov.width = Math.round(r.W * dpr); ov.height = Math.round(r.H * dpr); }
+  og.setTransform(dpr, 0, 0, dpr, 0, 0);
+  og.clearRect(0, 0, r.W, r.H);
+  // Yellow things the camera sees.
+  for (const b of tracker.last || []) {
+    const [x, y] = toScr(r, b.x, b.y);
+    og.strokeStyle = 'rgba(255,211,77,.7)'; og.lineWidth = 1.5;
+    og.strokeRect(x - b.bw * r.s / 2 - 3, y - b.bh * r.s / 2 - 3, b.bw * r.s + 6, b.bh * r.s + 6);
+  }
+  if (tracker.rest && tracker.state !== 'search') {
+    const [x, y] = toScr(r, tracker.rest.x, tracker.rest.y);
+    og.strokeStyle = tracker.state === 'ready' ? '#5fe08a' : '#ffd34d'; og.lineWidth = 3;
+    og.beginPath(); og.arc(x, y, tracker.rest.r * r.s * 2 + 6, 0, Math.PI * 2); og.stroke();
+  }
+  // Pink tape and the hitting spot in no-ball and compare modes.
+  if (tv.mode !== 'ball' && clubT) {
+    for (const b of clubT.last || []) {
+      const [x, y] = toScr(r, b.x, b.y);
+      og.strokeStyle = 'rgba(255,80,190,.85)'; og.lineWidth = 1.5;
+      og.strokeRect(x - b.bw * r.s / 2 - 3, y - b.bh * r.s / 2 - 3, b.bw * r.s + 6, b.bh * r.s + 6);
+    }
+    if (spot) {
+      const [x, y] = toScr(r, spot.x, spot.y);
+      og.strokeStyle = '#ff50be'; og.lineWidth = 2; og.setLineDash([5, 4]);
+      og.beginPath(); og.arc(x, y, spot.r * r.s + 8, 0, Math.PI * 2); og.stroke(); og.setLineDash([]);
+    }
+    if (lastSwing && performance.now() - lastSwingT < 4000) {
+      const [ax, ay] = toScr(r, lastSwing.a.x, lastSwing.a.y), [cx, cy] = toScr(r, lastSwing.c.x, lastSwing.c.y);
+      og.strokeStyle = '#ff50be'; og.lineWidth = 3; og.beginPath(); og.moveTo(ax, ay); og.lineTo(cx, cy); og.stroke();
+    }
+  }
+  // Target line from calibration.
+  if (cfg.role === 'side' && cfg.axis) {
+    const c = tracker.rest || { x: PW / 2, y: PH * 0.7 };
+    const [x, y] = toScr(r, c.x, c.y), L = 90;
+    og.strokeStyle = 'rgba(255,255,255,.85)'; og.lineWidth = 2; og.setLineDash([8, 6]);
+    og.beginPath(); og.moveTo(x - cfg.axis.x * L, y - cfg.axis.y * L); og.lineTo(x + cfg.axis.x * L, y + cfg.axis.y * L); og.stroke();
+    og.setLineDash([]);
+    const ex = x + cfg.axis.x * L, ey = y + cfg.axis.y * L, a = Math.atan2(cfg.axis.y, cfg.axis.x);
+    og.beginPath(); og.moveTo(ex, ey); og.lineTo(ex - 12 * Math.cos(a - 0.5), ey - 12 * Math.sin(a - 0.5)); og.lineTo(ex - 12 * Math.cos(a + 0.5), ey - 12 * Math.sin(a + 0.5)); og.closePath();
+    og.fillStyle = '#fff'; og.fill();
+    og.font = '700 13px system-ui'; og.fillText('to TV', ex + 8, ey - 8);
+  }
+  // Last shot's path for a few seconds.
+  if (lastShot && performance.now() - lastEvT < 4000) {
+    og.fillStyle = '#ffd34d';
+    const pts = [lastShot.rest, ...lastShot.recs];
+    og.strokeStyle = '#ffd34d'; og.lineWidth = 2; og.beginPath();
+    pts.forEach((p, i) => { const [x, y] = toScr(r, p.x, p.y); i ? og.lineTo(x, y) : og.moveTo(x, y); });
+    og.stroke();
+    for (const p of pts) { const [x, y] = toScr(r, p.x, p.y); og.beginPath(); og.arc(x, y, 4, 0, 7); og.fill(); }
+  }
+  // Calibration taps.
+  if (calib && calib.p1) { const [x, y] = toScr(r, calib.p1.x, calib.p1.y); og.fillStyle = '#fff'; og.beginPath(); og.arc(x, y, 7, 0, 7); og.fill(); }
+  if (tv.mode === 'noball' && (needSpot || !spot)) { if (tracker.state === 'search' && !calib) setStatus('Put the ball on your hitting spot'); }
+  else if (tv.mode !== 'noball' && tracker.state === 'search' && !calib) setStatus(tracker.hist.length ? 'Finding the ball…' : 'Put the ball down');
+}
+
+// ---------- Calibration ----------
+let calib = null;
+function startCalib() {
+  const el = $('calib');
+  if (cfg.role === 'side') {
+    calib = { p1: null };
+    el.innerHTML = 'Lay a club on the mat pointing at the TV.<br>Tap the <b>back end</b> of the club, then the <b>end nearer the TV</b>.<div class="seg"><button id="cCancel">Cancel</button></div>';
+  } else {
+    calib = null;
+    el.innerHTML = 'Lay a club pointing at the TV, put the ball beside it, then tap <b>Set straight</b> and roll the ball gently along the club.<div class="seg"><button id="cStraight">Set straight</button><button id="cL">◀ 0.5°</button><button id="cR">0.5° ▶</button><button id="cCancel">Done</button></div>';
+    $('cStraight').onclick = () => { send({ t: 'cmd', c: 'straight' }); toast('Now roll the ball along the club. The TV will take that line as straight.', 4000); };
+    $('cL').onclick = () => send({ t: 'cmd', c: 'trimL' });
+    $('cR').onclick = () => send({ t: 'cmd', c: 'trimR' });
+  }
+  el.hidden = false;
+  $('cCancel').onclick = () => { calib = null; el.hidden = true; };
+}
+$('bCal').onclick = startCalib;
+$('bSpot').onclick = () => { needSpot = true; tracker.reset(); setStatus('Put the ball on your hitting spot'); };
+ov.addEventListener('pointerdown', e => {
+  if (!calib) return;
+  const r = videoRect(), b = ov.getBoundingClientRect();
+  const p = { x: (e.clientX - b.left - r.ox) / r.s, y: (e.clientY - b.top - r.oy) / r.s };
+  if (!calib.p1) { calib.p1 = p; return; }
+  const dx = p.x - calib.p1.x, dy = p.y - calib.p1.y, L = Math.hypot(dx, dy);
+  if (L < 15) { toast('Tap the two ends further apart.'); return; }
+  cfg.axis = { x: dx / L, y: dy / L }; store.set('axis', cfg.axis);
+  applySpot();
+  calib = null; $('calib').hidden = true;
+  toast('Calibrated. The dashed line points at the TV.');
+});
+
+// ---------- Link to the TV ----------
+let peer = null, conn = null, retry = 0;
+const tv = { putter: false, mode: 'ball' };
+let lastSwing = null, lastSwingT = 0;
+function setLink(on, txt) { $('linkDot').classList.toggle('on', on); $('linkTxt').textContent = txt; }
+function connect() {
+  if (typeof Peer === 'undefined') { setLink(false, 'Link library didn\'t load'); return; }
+  clearTimeout(retry);
+  if (!peer || peer.destroyed) {
+    peer = new Peer({ debug: 0 });
+    peer.on('open', () => dial());
+    peer.on('error', e => { setLink(false, e.type === 'peer-unavailable' ? `TV ${cfg.code} not found` : 'Link error'); retry = setTimeout(connect, 3000); });
+    peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+  } else dial();
+}
+function dial() {
+  setLink(false, `Finding TV ${cfg.code}…`);
+  conn = peer.connect('a88pgsim-' + cfg.code.toLowerCase(), { reliable: true });
+  conn.on('open', () => { setLink(true, `TV ${cfg.code}`); send({ t: 'hello', role: cfg.role }); if (tracker && tracker.state === 'ready') send({ t: 'status', role: cfg.role, ready: true }); });
+  conn.on('data', onTv);
+  conn.on('close', () => { setLink(false, 'TV disconnected'); retry = setTimeout(connect, 2000); });
+}
+function send(m) { if (conn && conn.open) try { conn.send(m); } catch (e) {} }
+function onTv(m) {
+  if (!m || typeof m !== 'object') return;
+  if (m.t === 'state') {
+    tv.putter = !!m.putter;
+    if (tracker) tracker.opts.putt = tv.putter;
+    if (clubT) clubT.opts.putt = tv.putter;
+    const mode = ['ball', 'noball', 'compare'].includes(m.mode) ? m.mode : 'ball';
+    if (mode !== tv.mode) {
+      tv.mode = mode;
+      $('bSpot').hidden = mode === 'ball';
+      if (mode === 'noball') { tracker && tracker.reset(); toast(spot ? 'No-ball mode. Pink tape on the club head. Tap Set spot to move the hitting spot.' : 'No-ball mode. Put the ball on your hitting spot so I can find it, then take it away.', 4500); }
+      else if (mode === 'compare') toast('Compare mode: hit the ball as normal with pink tape on the club head.', 4000);
+      if (clubT) clubT.reset();
+    }
+    const el = $('tvline'); el.hidden = false;
+    el.textContent = String(m.line || '');
+  } else if (m.t === 'toast') toast(String(m.text || ''), 3000);
+}
+document.querySelectorAll('#bar [data-c]').forEach(b => (b.onclick = () => send({ t: 'cmd', c: b.dataset.c })));
+}
+</script>
+</body>
+</html>
