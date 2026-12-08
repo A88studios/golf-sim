@@ -46,10 +46,16 @@
   #shotRows { display: grid; grid-template-columns: 1fr auto; gap: calc(var(--u) * .35) calc(var(--u) * 1); }
   #shotRows b { font: 700 calc(var(--u) * 1.35)/1.1 var(--cond); text-align: right; white-space: nowrap; }
   /* Map */
+  #camView { right: calc(var(--u) * 1.4); bottom: calc(var(--u) * 6.2); padding: calc(var(--u) * .5); display: flex; gap: calc(var(--u) * .5); z-index: 11 !important; }
+  #camView .cv { width: calc(var(--u) * 13); }
+  #camView img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: #000; border-radius: 8px; }
+  #camView b { display: block; font: 700 calc(var(--u) * 1)/1.2 var(--cond); margin-top: 4px; }
+  #camView span { display: block; font-size: calc(var(--u) * .8); color: var(--muted); }
+  #camView em { display: block; font-style: normal; font-size: calc(var(--u) * .8); color: #ffc2bb; }
   #mapCard { left: calc(var(--u) * 1.4); top: calc(var(--u) * 7.6); padding: calc(var(--u) * .4); }
   #mapCv { display: block; width: calc(var(--u) * 10); height: calc(var(--u) * 22); }
   /* Toast and banner */
-  #toast { position: fixed; z-index: 4; left: 50%; bottom: calc(var(--u) * 2); transform: translateX(-50%); padding: calc(var(--u) * .6) calc(var(--u) * 1.2); border-radius: 12px; background: var(--glass2); font-weight: 600; max-width: 50vw; text-align: center; transition: opacity .3s; }
+  #toast { position: fixed; z-index: 12; left: 50%; bottom: calc(var(--u) * 2); transform: translateX(-50%); padding: calc(var(--u) * .6) calc(var(--u) * 1.2); border-radius: 12px; background: var(--glass2); font-weight: 600; max-width: 50vw; text-align: center; transition: opacity .3s; }
   #banner { position: fixed; z-index: 4; left: 50%; top: 34%; transform: translate(-50%, -50%); text-align: center; text-shadow: 0 2px 18px rgba(0,0,0,.6); transition: opacity .5s; pointer-events: none; }
   #banner small { display: block; font: 700 calc(var(--u) * 1.6)/1 var(--cond); color: var(--accent); }
   #banner b { display: block; font: 800 calc(var(--u) * 7)/0.95 var(--cond); }
@@ -106,9 +112,13 @@
   <div class="dev"><span class="dot" id="dFront"></span><span id="tFront">Front camera</span></div>
   <div class="k" id="tCode"></div>
 </div>
+<div class="panel" id="camView" hidden>
+  <div class="cv"><img id="vSide" alt=""><b>Side</b><span id="vSideT">No picture yet</span><em id="vSideN"></em></div>
+  <div class="cv"><img id="vFront" alt=""><b>Front</b><span id="vFrontT">No picture yet</span><em id="vFrontN"></em></div>
+</div>
 <div class="panel" id="shotCard" hidden><div id="shotTitle"></div><div id="shotRows"></div></div>
 <div id="banner" hidden></div>
-<div id="pad" hidden><button data-c="aimL">◀ Aim</button><button data-c="aimR">Aim ▶</button><button data-c="clubUp">Club −</button><button data-c="clubDown">Club +</button><button data-c="retake">Retake</button><button class="main" data-c="test">Test shot</button><button id="bSet2">⚙</button></div>
+<div id="pad" hidden><button data-c="aimL">◀ Aim</button><button data-c="aimR">Aim ▶</button><button data-c="clubUp">Club −</button><button data-c="clubDown">Club +</button><button data-c="retake">Retake</button><button class="main" data-c="test">Test shot</button><button id="bCams">Cameras</button><button id="bSet2">⚙</button></div>
 <div id="toast" style="opacity:0"></div>
 
 <!-- Start -->
@@ -125,7 +135,7 @@
       <button class="main" id="bPlay18" autofocus>Play 18 holes</button>
       <button id="bF9">Front 9</button><button id="bB9">Back 9</button><button id="bSet1">Settings</button>
     </div>
-    <p class="keys">Remote or keyboard: ◀ ▶ aim · ▲ ▼ club · T test shot · R retake · S settings. The camera apps have the same buttons.</p>
+    <p class="keys">Remote or keyboard: ◀ ▶ aim · ▲ ▼ club · T test shot · R retake · S settings · C camera view. The camera apps have the same buttons.</p>
   </div>
 </div>
 
@@ -175,6 +185,8 @@
 // Finds a yellow foam ball in camera frames, waits for it to sit still, then catches it leaving.
 const Vision = (() => {
   const isY = (r, g, b) => r > 95 && g > 85 && b < 0.68 * Math.min(r, g) && (r + g) * 0.5 - b > 45 && Math.abs(r - g) < 0.5 * Math.max(r, g);
+  // Looser yellow for a ball smeared by motion blur (colour washes out against the background).
+  const isYL = (r, g, b) => r > 80 && g > 70 && (r + g) * 0.5 - b > 25 && b < 0.8 * Math.min(r, g) && r > 0.8 * g;
   // Pink tape on the club head: red and blue high, green low.
   const isP = (r, g, b) => r > 140 && b > 80 && g < 0.62 * Math.min(r, b) && r > g + 70;
   function mask(px, w, h, bg, out, test = isY) {
@@ -219,7 +231,7 @@ const Vision = (() => {
     // px: RGBA bytes of a w×h frame; t: frame time in seconds. Returns an event or null.
     frame(px, t) {
       const { w, h } = this;
-      mask(px, w, h, this.bg, this.m);
+      mask(px, w, h, this.bg, this.m, this.state === 'flight' ? isYL : isY);
       const bl = blobs(this.m, w, h, 2, this.lab, this.stack);
       this.last = bl;
       if (this.state === 'cool') { if (t >= this.until) this.reset(); return null; }
@@ -249,9 +261,12 @@ const Vision = (() => {
         for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) if (this.m[y * w + x] && (x - R.x) ** 2 + (y - R.y) ** 2 <= rr * rr) c++;
         if (c >= 0.5 * R.n) { this.tRest = t; return null; }
         this.state = 'flight'; this.tDetect = t; this.recs = []; this.miss = 0;
+        // Look again at this frame with the looser test: a fast ball is a pale streak.
+        mask(px, w, h, this.bg, this.m, isYL);
+        bl.length = 0; bl.push(...blobs(this.m, w, h, 2, this.lab, this.stack));
       }
       // Flight: follow the ball until it leaves the picture or time runs out.
-      const cands = bl.filter(b => Math.hypot(b.x - R.x, b.y - R.y) > 0.9 * R.r);
+      const cands = bl.filter(b => Math.hypot(b.x - R.x, b.y - R.y) > 0.6 * R.r);
       let pick = null;
       if (cands.length) {
         if (!this.recs.length) pick = cands.sort((a, c) => c.n - a.n)[0];
@@ -408,7 +423,7 @@ const Vision = (() => {
     const lateral = (c.x - a.x) * Z0 / d.f, forward = v * (c.t - a.t);
     return Math.atan2(k * lateral, forward) * 180 / Math.PI;
   }
-  return { isY, isP, mask, blobs, Tracker, ClubTracker, side, front, clubSide, clubFront };
+  return { isY, isYL, isP, mask, blobs, Tracker, ClubTracker, side, front, clubSide, clubFront };
 })();
 // VISION-END
 
@@ -1645,7 +1660,8 @@ function devHud() {
   }
 }
 // Shots: each camera reports separately (ball and/or club); wait a moment for the rest before playing it.
-let pending = null;
+let pending = null, camViewOn = store.get('camView', true);
+function toggleCamView() { camViewOn = !camViewOn; store.set('camView', camViewOn); $('camView').hidden = !camViewOn; toast(camViewOn ? 'Camera view on' : 'Camera view off (C to show)', 1500); }
 const kindsWanted = () => settings.mode === 'compare' ? ['ball', 'club'] : settings.mode === 'noball' ? ['club'] : ['ball'];
 function onCam(c, m) {
   if (!m || typeof m !== 'object') return;
@@ -1653,6 +1669,19 @@ function onCam(c, m) {
   if (m.t === 'hello' && role) { c.role = role; devs[role].link = true; devHud(); return; }
   if (m.t === 'status' && role) { c.role = role; devs[role].link = true; devs[role].ready = !!m.ready; devHud(); return; }
   if (m.t === 'cmd') return command(String(m.c));
+  if (m.t === 'view' && role) {
+    const img = String(m.img || '');
+    if (img.startsWith('data:image/jpeg;base64,')) $(role === 'side' ? 'vSide' : 'vFront').src = img;
+    $(role === 'side' ? 'vSideT' : 'vFrontT').textContent = `${String(m.status || '').slice(0, 60)} · ${String(m.fps || '').slice(0, 10)}`;
+    if (camViewOn) $('camView').hidden = false;
+    return;
+  }
+  if (m.t === 'note' && role) {
+    const text = String(m.text || '').slice(0, 200);
+    $(role === 'side' ? 'vSideN' : 'vFrontN').textContent = text;
+    toast(`${role === 'side' ? 'Side' : 'Front'} camera: ${text}`, 5000);
+    return;
+  }
   if (m.t !== 'shot' || !role) return;
   const kind = m.kind === 'club' ? 'club' : 'ball';
   if (!kindsWanted().includes(kind)) return;
@@ -1739,7 +1768,7 @@ function calibrate(ballM, clubK) {
 }
 function takeShot(m) {
   if (calib) { if (m.speed || m.clubSpeed) calibrate(m.clubSpeed && !m.speed ? null : m, m.clubSpeed ? { clubSpeed: m.clubSpeed } : null); return; }
-  if (!canShoot()) return;
+  if (!canShoot()) { toast(started ? 'Shot seen, but the game wasn\'t ready for one yet. Wait for the ball to settle.' : 'Shot seen. Start a round to play it (or open Settings to calibrate).', 3500); return; }
   if (cam.mode === 'intro') camMode(isPutter() ? 'putt' : 'address');
   if (m.compare) {
     const k = m.compare;
@@ -1805,6 +1834,7 @@ function paintSettings() {
 function openSettings() { paintSettings(); $('scrSettings').hidden = false; $('bSetDone').focus(); }
 $('bSet1').onclick = openSettings;
 $('bSet2').onclick = openSettings;
+$('bCams').onclick = toggleCamView;
 document.querySelectorAll('#pad [data-c]').forEach(b => (b.onclick = () => { unlockAudio(); command(b.dataset.c); }));
 let padT = 0;
 function wakePad() { $('pad').classList.remove('idle'); clearTimeout(padT); padT = setTimeout(() => $('pad').classList.add('idle'), 4000); }
@@ -1827,6 +1857,7 @@ window.addEventListener('keydown', e => {
   const k = e.key;
   if (k === 't' || k === 'T') { unlockAudio(); testShot(); return; }
   if (k === 's' || k === 'S') { openSettings(); return; }
+  if (k === 'c' || k === 'C') { toggleCamView(); return; }
   if (k === 'r' || k === 'R') { retake(); return; }
   if (overlay) return;   // arrows move between buttons on menus
   if (k === 'ArrowLeft') command('aimL'); else if (k === 'ArrowRight') command('aimR');

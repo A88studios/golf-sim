@@ -115,6 +115,8 @@
 // Finds a yellow foam ball in camera frames, waits for it to sit still, then catches it leaving.
 const Vision = (() => {
   const isY = (r, g, b) => r > 95 && g > 85 && b < 0.68 * Math.min(r, g) && (r + g) * 0.5 - b > 45 && Math.abs(r - g) < 0.5 * Math.max(r, g);
+  // Looser yellow for a ball smeared by motion blur (colour washes out against the background).
+  const isYL = (r, g, b) => r > 80 && g > 70 && (r + g) * 0.5 - b > 25 && b < 0.8 * Math.min(r, g) && r > 0.8 * g;
   // Pink tape on the club head: red and blue high, green low.
   const isP = (r, g, b) => r > 140 && b > 80 && g < 0.62 * Math.min(r, b) && r > g + 70;
   function mask(px, w, h, bg, out, test = isY) {
@@ -159,7 +161,7 @@ const Vision = (() => {
     // px: RGBA bytes of a w×h frame; t: frame time in seconds. Returns an event or null.
     frame(px, t) {
       const { w, h } = this;
-      mask(px, w, h, this.bg, this.m);
+      mask(px, w, h, this.bg, this.m, this.state === 'flight' ? isYL : isY);
       const bl = blobs(this.m, w, h, 2, this.lab, this.stack);
       this.last = bl;
       if (this.state === 'cool') { if (t >= this.until) this.reset(); return null; }
@@ -189,9 +191,12 @@ const Vision = (() => {
         for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) if (this.m[y * w + x] && (x - R.x) ** 2 + (y - R.y) ** 2 <= rr * rr) c++;
         if (c >= 0.5 * R.n) { this.tRest = t; return null; }
         this.state = 'flight'; this.tDetect = t; this.recs = []; this.miss = 0;
+        // Look again at this frame with the looser test: a fast ball is a pale streak.
+        mask(px, w, h, this.bg, this.m, isYL);
+        bl.length = 0; bl.push(...blobs(this.m, w, h, 2, this.lab, this.stack));
       }
       // Flight: follow the ball until it leaves the picture or time runs out.
-      const cands = bl.filter(b => Math.hypot(b.x - R.x, b.y - R.y) > 0.9 * R.r);
+      const cands = bl.filter(b => Math.hypot(b.x - R.x, b.y - R.y) > 0.6 * R.r);
       let pick = null;
       if (cands.length) {
         if (!this.recs.length) pick = cands.sort((a, c) => c.n - a.n)[0];
@@ -348,7 +353,7 @@ const Vision = (() => {
     const lateral = (c.x - a.x) * Z0 / d.f, forward = v * (c.t - a.t);
     return Math.atan2(k * lateral, forward) * 180 / Math.PI;
   }
-  return { isY, isP, mask, blobs, Tracker, ClubTracker, side, front, clubSide, clubFront };
+  return { isY, isYL, isP, mask, blobs, Tracker, ClubTracker, side, front, clubSide, clubFront };
 })();
 // VISION-END
 
@@ -494,9 +499,27 @@ function processFrame(t) {
   // Ball mode watches the yellow ball, no-ball mode the pink tape on the club, compare mode both at once.
   const ballOn = tv.mode !== 'noball' || needSpot || !spot;
   if (ballOn) { const ev = tracker.frame(img.data, t); if (ev) onEvent(ev); }
+  sendView();
   if (tv.mode !== 'ball' && spot && !needSpot) { const ev = clubT.frame(img.data, t); if (ev) onSwing(ev); }
   draw();
 }
+// A small live picture with what the camera has found, for the TV's camera panel.
+const thumb = document.createElement('canvas'), tctx = thumb.getContext('2d');
+let lastView = 0;
+function sendView() {
+  const now = performance.now();
+  if (!conn || !conn.open || now - lastView < 450) return;
+  lastView = now;
+  const TW = 240, TH = Math.round(TW * PH / PW), k = TW / PW;
+  if (thumb.width !== TW) { thumb.width = TW; thumb.height = TH; }
+  tctx.drawImage(video, 0, 0, TW, TH);
+  tctx.lineWidth = 2;
+  for (const b of tracker.last || []) { tctx.strokeStyle = '#ffd34d'; tctx.strokeRect((b.x - b.bw / 2) * k - 2, (b.y - b.bh / 2) * k - 2, b.bw * k + 4, b.bh * k + 4); }
+  if (clubT && tv.mode !== 'ball') for (const b of clubT.last || []) { tctx.strokeStyle = '#ff50be'; tctx.strokeRect((b.x - b.bw / 2) * k - 2, (b.y - b.bh / 2) * k - 2, b.bw * k + 4, b.bh * k + 4); }
+  if (tracker.rest && tracker.state !== 'search') { tctx.strokeStyle = tracker.state === 'ready' ? '#5fe08a' : '#ffd34d'; tctx.lineWidth = 3; tctx.beginPath(); tctx.arc(tracker.rest.x * k, tracker.rest.y * k, Math.max(6, tracker.rest.r * k * 2.5), 0, 7); tctx.stroke(); }
+  send({ t: 'view', role: cfg.role, img: thumb.toDataURL('image/jpeg', 0.55), status: $('status').textContent, fps: $('fpsTxt').textContent, state: tracker.state });
+}
+function note(text) { send({ t: 'note', role: cfg.role, text }); }
 // The ball's size sets the scale, so measure it on the full-size picture.
 function refineRest(rest) {
   const s = video.videoWidth / PW, half = Math.max(6, rest.r * 3) * s;
@@ -549,7 +572,11 @@ function onEvent(ev) {
     send({ t: 'status', role: cfg.role, ready: true });
     return;
   }
-  if (ev.type === 'lost') { setStatus('Put the ball down'); send({ t: 'status', role: cfg.role, ready: false }); return; }
+  if (ev.type === 'lost') {
+    setStatus('Put the ball down'); send({ t: 'status', role: cfg.role, ready: false });
+    note('The ball left its spot but I never saw it in flight. Usually motion blur: add light, or tap Shutter until it says 1/1000.');
+    return;
+  }
   if (ev.type !== 'shot') return;
   lastShot = ev; lastEvT = performance.now();
   const ballD = cfg.ballD / 1000;
@@ -557,9 +584,9 @@ function onEvent(ev) {
     const axis = cfg.axis || { x: 1, y: 0 };
     const r = Vision.side(ev, axis, ballD);
     if (r.reversed) toast('The ball went the opposite way to your calibration. Tap Calibrate and redo it.', 4000);
-    if (!cfg.axis) toast('Not calibrated yet: launch angle may be off. Tap Calibrate.', 3500);
+    if (!cfg.axis) { toast('Not calibrated yet: launch angle may be off. Tap Calibrate.', 3500); note('Not calibrated: launch angle may be off. Tap Calibrate on the phone.'); }
     const minSpeed = tv.putter ? 0.25 : 2.5;
-    if (r.speed != null && r.speed < minSpeed) { setStatus('Ball moved (not a shot)'); setTimeout(() => setStatus('Put the ball down'), 1200); return; }
+    if (r.speed != null && r.speed < minSpeed) { note(`The ball only moved ${(r.speed * 2.237).toFixed(1)} mph, so I didn't count it as a shot.`); setStatus('Ball moved (not a shot)'); setTimeout(() => setStatus('Put the ball down'), 1200); return; }
     setStatus(`${r.launch.toFixed(1)}° · ${r.speed != null ? (r.speed * 2.237).toFixed(1) + ' mph' : 'speed ?'}`, 'shot');
     send({ t: 'shot', role: 'side', launch: r.launch, speed: r.speed, frames: r.frames });
   } else {
