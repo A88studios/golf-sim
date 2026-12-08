@@ -126,7 +126,7 @@
   <div class="card">
     <h1>Pocket Golf Sim</h1>
     <p class="k">Pocket Golf's 18 holes on the big screen, played with a real swing and a foam ball.</p>
-    <div class="codeBox"><b id="codeBig">····</b><div><p>On the phone and the tablet, open</p><p><code id="camUrl"></code></p><p>and type this code.</p></div></div>
+    <div class="codeBox"><b id="codeBig">····</b><div><p>On the phone and the tablet, open</p><p><code id="camUrl"></code></p><p>and type this code.</p><p style="opacity:.75">Or film in slow-mo and use <code id="clipUrl">clip.html</code></p></div></div>
     <div class="dev"><span class="dot" id="sdSide"></span><span id="stSide">Side camera: not connected</span></div>
     <div class="dev"><span class="dot" id="sdFront"></span><span id="stFront">Front camera: not connected</span></div>
     <p class="k" id="linkNote"></p>
@@ -1630,6 +1630,7 @@ const camUrl = new URL('cam.html', location.href);
 camUrl.search = '?code=' + code;
 const hosted = location.protocol === 'https:' && !/claude|anthropic/.test(location.hostname);
 $('camUrl').textContent = hosted ? camUrl.href.replace(/^https?:\/\//, '') : 'cam.html on your Netlify site';
+{ const u = new URL('clip.html', location.href); u.search = '?code=' + code; $('clipUrl').textContent = hosted ? u.href.replace(/^https?:\/\//, '') : 'clip.html'; }
 function startLink() {
   if (typeof Peer === 'undefined') { $('linkNote').textContent = 'The camera link could not load here. Open this page from your Netlify site to connect the cameras. T hits a test shot.'; return; }
   peer = new Peer('a88pgsim-' + code.toLowerCase(), { debug: 0 });
@@ -1701,6 +1702,8 @@ function ballReading(s, f) {
     try { r = Vision.front(f.data, vh); } catch (e) {}
     if (r) merged.rawDir = r.dir, merged.dir = r.dir - settings.frontOffset;
   }
+  // The clip analyser works out direction itself from its ground calibration.
+  if (merged.dir == null && s && Number.isFinite(s.dir)) merged.dir = Math.max(-45, Math.min(45, s.dir));
   return merged;
 }
 // No ball: everything comes from the pink tape on the club head.

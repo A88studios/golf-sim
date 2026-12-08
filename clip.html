@@ -1,0 +1,871 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d1f16">
+<title>Pocket Golf Clip Analyser</title>
+<style>
+  :root { --bg: #0d1f16; --panel: #13291d; --panel2: #183224; --ink: #f2f7f3; --muted: #a9c0b1; --accent: #ffd34d; --good: #5fe08a; --bad: #ff6b5e; --pink: #ff50be; --line: rgba(255,255,255,.16); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  [hidden] { display: none !important; }
+  button, input, select { font: inherit; color: inherit; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: max(12px, env(safe-area-inset-top)) 16px 40px; }
+  header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -.01em; flex: 1; min-width: 200px; }
+  h2 { font-size: 15px; margin: 0 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-size: 14px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); }
+  .dot.on { background: var(--good); }
+  .grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  @media (max-width: 820px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
+  #stage { position: relative; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; touch-action: manipulation; }
+  #cv { width: 100%; height: 100%; display: block; }
+  #empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); text-align: center; padding: 20px; }
+  #empty b { color: var(--ink); font-size: 18px; }
+  #calTip { position: absolute; left: 10px; right: 10px; top: 10px; background: rgba(9,22,15,.9); border: 2px solid var(--accent); border-radius: 12px; padding: 10px 12px; font-weight: 600; font-size: 15px; text-align: center; }
+  #calTip .row { display: flex; gap: 8px; justify-content: center; margin-top: 8px; }
+  .scrub { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  .scrub input { flex: 1; accent-color: var(--accent); }
+  .scrub button { width: 44px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); }
+  #fLbl { font-size: 13px; color: var(--muted); min-width: 92px; text-align: right; font-variant-numeric: tabular-nums; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .btn { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 50px; padding: 8px 10px; border-radius: 14px; border: 2px solid var(--line); background: var(--panel2); font-weight: 700; cursor: pointer; }
+  .btn.acc { background: var(--accent); color: #1b1600; border-color: var(--accent); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .small { min-height: 38px; border-radius: 10px; font-size: 14px; padding: 6px 12px; }
+  #prog { margin-top: 10px; }
+  #progOuter { height: 8px; background: rgba(255,255,255,.08); border-radius: 99px; overflow: hidden; }
+  #progBar { height: 100%; width: 0; background: var(--accent); transition: width .15s; }
+  #progTxt { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat { background: var(--panel2); border-radius: 12px; padding: 10px 12px; }
+  .stat small { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+  .stat b { font-size: 26px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 14px; margin-left: 3px; }
+  .stat.club b { color: var(--pink); }
+  #notes { margin: 10px 0 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
+  #notes li.warn { color: #ffb4a8; }
+  .lbl { display: block; font-weight: 700; margin: 14px 0 6px; font-size: 15px; }
+  .lbl:first-child { margin-top: 0; }
+  .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+  .seg button { border: 2px solid var(--line); background: var(--panel2); border-radius: 10px; padding: 8px 10px; font-size: 14px; text-align: left; }
+  .seg button small { display: block; color: var(--muted); font-size: 12px; }
+  .seg button.on { border-color: var(--accent); background: rgba(255,211,77,.12); }
+  input[type=text], input[type=number] { width: 100%; background: var(--panel2); border: 2px solid var(--line); border-radius: 10px; padding: 8px 10px; font-weight: 700; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .row3 { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+  .hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+  .chk { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 14px; }
+  details { margin-top: 14px; }
+  details summary { cursor: pointer; font-weight: 700; }
+  details ol, details ul { padding-left: 20px; color: var(--muted); font-size: 14px; }
+  #tvLine { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  #vid { position: fixed; left: 0; top: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+  #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #0b1a12; border: 1px solid var(--line); padding: 10px 16px; border-radius: 12px; max-width: 92%; text-align: center; transition: opacity .3s; pointer-events: none; z-index: 5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Pocket Golf clip analyser</h1>
+    <span class="pill"><span class="dot" id="linkDot"></span><span id="linkTxt">TV not linked</span></span>
+  </header>
+
+  <div class="grid">
+    <div>
+      <div class="card">
+        <div id="stage">
+          <canvas id="cv"></canvas>
+          <div id="empty"><b>Load a slow-mo clip of one swing</b><span>Super slow-mo (960) or slow-mo (240) from the S23 both work.</span></div>
+          <div id="calTip" hidden></div>
+        </div>
+        <div class="scrub">
+          <button id="fPrev" aria-label="Previous frame">◀</button>
+          <input type="range" id="scrub" min="0" max="0" value="0" aria-label="Frame">
+          <button id="fNext" aria-label="Next frame">▶</button>
+          <span id="fLbl">–</span>
+        </div>
+        <div class="actions">
+          <label class="btn" for="file">Load clip</label>
+          <button class="btn" id="bCal" disabled>Calibrate</button>
+          <button class="btn acc" id="bGo" disabled>Analyse</button>
+        </div>
+        <input type="file" id="file" accept="video/*" hidden>
+        <div id="prog" hidden><div id="progOuter"><div id="progBar"></div></div><div id="progTxt"></div></div>
+      </div>
+
+      <div class="card" id="result" hidden style="margin-top:14px">
+        <h2>Shot</h2>
+        <div class="stats">
+          <div class="stat"><small>Ball speed</small><b id="rSpeed">–</b><span>mph</span></div>
+          <div class="stat"><small>Launch</small><b id="rLaunch">–</b><span>°</span></div>
+          <div class="stat"><small>Start direction</small><b id="rDir">–</b><span id="rDirU"></span></div>
+          <div class="stat"><small>Frames of ball</small><b id="rFrames">–</b></div>
+          <div class="stat club" id="sClub" hidden><small>Club speed (pink tape)</small><b id="rClub">–</b><span>mph</span></div>
+          <div class="stat club" id="sPath" hidden><small id="rPathL">Club path</small><b id="rPath">–</b><span id="rPathU"></span></div>
+        </div>
+        <ul id="notes"></ul>
+        <div class="actions" style="grid-template-columns:1fr 1fr">
+          <button class="btn acc" id="bSend" disabled>Send to TV</button>
+          <label class="btn" for="file">Next clip</label>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <span class="lbl">How it was filmed</span>
+        <div class="seg" id="fps">
+          <button data-v="960">Super slow-mo<small>960 fps</small></button>
+          <button data-v="240">Slow motion<small>240 fps</small></button>
+          <button data-v="120">Slow motion<small>120 fps</small></button>
+          <button data-v="0">Other<small>type it below</small></button>
+        </div>
+        <div id="fpsOtherBox" class="row3" style="margin-top:8px" hidden><input type="number" id="fpsOther" min="15" max="2000" step="1"><span class="hint" style="margin:0">frames per second</span></div>
+        <p class="hint">The frame rate the camera captured at, not the speed it plays back at. Getting this wrong scales the ball speed.</p>
+
+        <span class="lbl">Camera position</span>
+        <div class="seg" id="view">
+          <button data-v="ground">Behind at 45°, raised<small>Speed, launch and direction</small></button>
+          <button data-v="side">Side-on at ball height<small>Speed and launch only</small></button>
+        </div>
+        <div id="rectBox">
+          <span class="lbl">Ground rectangle (mat or tape marks)</span>
+          <div class="row2">
+            <div><input type="number" id="rectL" min="4" max="200" step="0.5"><p class="hint">Length along the target line (in)</p></div>
+            <div><input type="number" id="rectW" min="4" max="200" step="0.5"><p class="hint">Width across it (in)</p></div>
+          </div>
+        </div>
+        <span class="lbl">Golfer</span>
+        <div class="seg" id="hand"><button data-v="R">Right-handed</button><button data-v="L">Left-handed</button></div>
+
+        <span class="lbl">TV code</span>
+        <div class="row3"><input type="text" id="code" maxlength="4" autocomplete="off" autocapitalize="characters" placeholder="ABCD" style="letter-spacing:.3em;text-transform:uppercase"><button class="btn small" id="bLink">Link</button></div>
+        <label class="chk"><input type="checkbox" id="autoSend"> Send each shot to the TV as soon as it's analysed</label>
+        <div id="tvLine"></div>
+
+        <details>
+          <summary>More settings</summary>
+          <div class="row2" style="margin-top:10px">
+            <div><span class="lbl">Ball size (mm)</span><input type="number" id="ballD" step="0.5" min="30" max="80"></div>
+            <div><span class="lbl">Field of view (°)</span><input type="number" id="hfov" step="1" min="0" max="120"></div>
+          </div>
+          <p class="hint">Field of view: leave at 0 to work it out from the ground rectangle. Type a number only if the direction looks wrong.</p>
+        </details>
+        <details>
+          <summary>How to film it</summary>
+          <ol>
+            <li>Phone on a stand about 3 ft behind and 3 ft out from the ball, at waist height, angled down. Check a slow practice swing clears it.</li>
+            <li>Mat (or four tape marks) square to the target, all four corners in the picture. Enter its size above.</li>
+            <li>Super slow-mo: put the motion box just in front of the ball, on the target side, so address and takeaway don't set it off.</li>
+            <li>Yellow foam ball, lots of light. Pink tape on the club head adds club speed and path.</li>
+            <li>Calibrate once with a clip from that spot. It's kept until you move the phone.</li>
+            <li>After each swing: Next clip, pick the newest video, and it does the rest.</li>
+          </ol>
+        </details>
+      </div>
+    </div>
+  </div>
+</div>
+<video id="vid" playsinline muted preload="auto"></video>
+<div id="toast" style="opacity:0"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+// ---------- Colour tests and blob finding (same as cam.html) ----------
+const isY = (r, g, b) => r > 95 && g > 85 && b < 0.68 * Math.min(r, g) && (r + g) * 0.5 - b > 45 && Math.abs(r - g) < 0.5 * Math.max(r, g);
+const isYL = (r, g, b) => r > 80 && g > 70 && (r + g) * 0.5 - b > 25 && b < 0.8 * Math.min(r, g) && r > 0.8 * g;
+const isP = (r, g, b) => r > 140 && b > 80 && g < 0.62 * Math.min(r, b) && r > g + 70;
+function mask(px, w, h, bg, out, test) {
+  let n = 0;
+  for (let i = 0, j = 0, N = w * h; i < N; i++, j += 4) { const y = (!bg || !bg[i]) && test(px[j], px[j + 1], px[j + 2]) ? 1 : 0; out[i] = y; n += y; }
+  return n;
+}
+function blobs(m, w, h, minN, lab, stack) {
+  lab.fill(0);
+  const out = [];
+  let id = 0;
+  for (let i = 0, N = w * h; i < N; i++) {
+    if (!m[i] || lab[i]) continue;
+    id++;
+    let sp = 0; stack[sp++] = i; lab[i] = id;
+    let n = 0, sx = 0, sy = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
+    while (sp) {
+      const k = stack[--sp], x = k % w, y = (k / w) | 0;
+      n++; sx += x; sy += y;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (x > 0 && m[k - 1] && !lab[k - 1]) { lab[k - 1] = id; stack[sp++] = k - 1; }
+      if (x < w - 1 && m[k + 1] && !lab[k + 1]) { lab[k + 1] = id; stack[sp++] = k + 1; }
+      if (y > 0 && m[k - w] && !lab[k - w]) { lab[k - w] = id; stack[sp++] = k - w; }
+      if (y < h - 1 && m[k + w] && !lab[k + w]) { lab[k + w] = id; stack[sp++] = k + w; }
+    }
+    if (n >= minN) out.push({ id, n, x: sx / n + 0.5, y: sy / n + 0.5, bw: x1 - x0 + 1, bh: y1 - y0 + 1 });
+  }
+  return out;
+}
+const roundish = b => b.bw < 2 * b.bh && b.bh < 2 * b.bw && b.n > 0.45 * b.bw * b.bh;
+
+// ---------- Geometry: ground rectangle → camera pose ----------
+const Geo = (() => {
+  function solve(A, b) {
+    const n = b.length;
+    for (let c = 0; c < n; c++) {
+      let p = c;
+      for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+      if (Math.abs(A[p][c]) < 1e-12) return null;
+      [A[c], A[p]] = [A[p], A[c]]; [b[c], b[p]] = [b[p], b[c]];
+      for (let r = 0; r < n; r++) if (r !== c) { const k = A[r][c] / A[c][c]; for (let j = c; j < n; j++) A[r][j] -= k * A[c][j]; b[r] -= k * b[c]; }
+    }
+    return b.map((v, i) => v / A[i][i]);
+  }
+  // Homography taking ground points (X, Y) to picture points (x, y).
+  function homography(world, img) {
+    const A = [], b = [];
+    for (let i = 0; i < 4; i++) {
+      const [X, Y] = world[i], [x, y] = img[i];
+      A.push([X, Y, 1, 0, 0, 0, -x * X, -x * Y]); b.push(x);
+      A.push([0, 0, 0, X, Y, 1, -y * X, -y * Y]); b.push(y);
+    }
+    const h = solve(A, b);
+    return h && [[h[0], h[1], h[2]], [h[3], h[4], h[5]], [h[6], h[7], 1]];
+  }
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const norm = a => Math.hypot(a[0], a[1], a[2]);
+  const scale = (a, k) => a.map(v => v * k);
+  // corners: 4 picture points (centred on the picture middle), L/W in metres, fFallback in pixels.
+  // World: X toward the target, Y across the line away from the golfer, Z down into the ground.
+  function pose(corners, L, W, fFallback, fFixed) {
+    const H = homography([[0, 0], [L, 0], [L, W], [0, W]], corners);
+    if (!H) return null;
+    const h1 = [H[0][0], H[1][0], H[2][0]], h2 = [H[0][1], H[1][1], H[2][1]], h3 = [H[0][2], H[1][2], H[2][2]];
+    let f = fFixed || 0, how = fFixed ? 'set' : 'rect';
+    if (!f) {
+      const cands = [];
+      const d1 = h1[2] * h2[2];
+      if (Math.abs(d1) > 1e-12) { const f2 = -(h1[0] * h2[0] + h1[1] * h2[1]) / d1; if (f2 > 0) cands.push(Math.sqrt(f2)); }
+      const d2 = h2[2] * h2[2] - h1[2] * h1[2];
+      if (Math.abs(d2) > 1e-12) { const f2 = (h1[0] ** 2 + h1[1] ** 2 - h2[0] ** 2 - h2[1] ** 2) / d2; if (f2 > 0) cands.push(Math.sqrt(f2)); }
+      const ok = cands.filter(v => v > 0.35 * fFallback && v < 4 * fFallback);
+      if (ok.length) f = ok.reduce((a, c) => a + c, 0) / ok.length;
+      else { f = fFallback; how = 'guess'; }
+    }
+    const m1 = [h1[0] / f, h1[1] / f, h1[2]], m2 = [h2[0] / f, h2[1] / f, h2[2]], m3 = [h3[0] / f, h3[1] / f, h3[2]];
+    const lam = 2 / (norm(m1) + norm(m2));
+    let r1 = scale(m1, lam), r2 = scale(m2, lam), t = scale(m3, lam);
+    if (t[2] < 0) { r1 = scale(r1, -1); r2 = scale(r2, -1); t = scale(t, -1); }
+    r1 = scale(r1, 1 / norm(r1));
+    r2 = r2.map((v, i) => v - dot(r1, r2) * r1[i]); r2 = scale(r2, 1 / norm(r2));
+    const r3 = cross(r1, r2);
+    const P = { f, how, r1, r2, r3, t };
+    P.C = camCentre(P);
+    return P;
+  }
+  // Camera coordinates of a world point.
+  function toCam(P, X) { const { r1, r2, r3, t } = P; return [r1[0] * X[0] + r2[0] * X[1] + r3[0] * X[2] + t[0], r1[1] * X[0] + r2[1] * X[1] + r3[1] * X[2] + t[1], r1[2] * X[0] + r2[2] * X[1] + r3[2] * X[2] + t[2]]; }
+  function project(P, X) { const c = toCam(P, X); return [P.f * c[0] / c[2], P.f * c[1] / c[2], c[2]]; }
+  function camCentre(P) { const { r1, r2, r3, t } = P; return [-dot(r1, t), -dot(r2, t), -dot(r3, t)]; }
+  // Where the ray through picture point (x, y) (centred) meets the plane Z = z0.
+  function onPlane(P, x, y, z0) {
+    const dc = [x / P.f, y / P.f, 1], d = [dot(P.r1, dc), dot(P.r2, dc), dot(P.r3, dc)], C = P.C;
+    if (Math.abs(d[2]) < 1e-9) return null;
+    const s = (z0 - C[2]) / d[2];
+    if (s <= 0) return null;
+    return [C[0] + s * d[0], C[1] + s * d[1], z0];
+  }
+  return { pose, project, onPlane, toCam };
+})();
+
+// Fits a straight launch (plus gravity) to where the ball was seen.
+// obs: [{x, y, t}] centred picture points; P0: ball centre at rest (world). Returns {dir, launch, speed, tau, rms}.
+function fitFlight(P, P0, obs, tLo, tHi) {
+  const g = 9.81;
+  const err = (th, al, v, tau) => {
+    const ct = Math.cos(th), st = Math.sin(th), ca = Math.cos(al), sa = Math.sin(al);
+    let e = 0;
+    for (const o of obs) {
+      const s = Math.max(0, o.t - tau);
+      const X = [P0[0] + v * s * ca * ct, P0[1] + v * s * ca * st, P0[2] - v * s * sa + 0.5 * g * s * s];
+      const c = Geo.toCam(P, X);
+      if (c[2] < 0.05) { e += 1e8; continue; }
+      const dx = P.f * c[0] / c[2] - o.x, dy = P.f * c[1] / c[2] - o.y;
+      e += dx * dx + dy * dy;
+    }
+    return e;
+  };
+  const bestV = (th, al, tau) => {
+    let a = 0.5, b = 100;
+    const gr = 0.618034;
+    let c = b - gr * (b - a), d = a + gr * (b - a), fc = err(th, al, c, tau), fd = err(th, al, d, tau);
+    for (let i = 0; i < 26; i++) {
+      if (fc < fd) { b = d; d = c; fd = fc; c = b - gr * (b - a); fc = err(th, al, c, tau); }
+      else { a = c; c = d; fc = fd; d = a + gr * (b - a); fd = err(th, al, d, tau); }
+    }
+    return fc < fd ? [c, fc] : [d, fd];
+  };
+  const D = Math.PI / 180;
+  let best = null;
+  const taus = [0, 0.33, 0.66, 1].map(k => tLo + k * (tHi - tLo));
+  for (const tau of taus) for (let th = -40; th <= 40; th += 2) for (let al = -10; al <= 70; al += 2) {
+    const [v, e] = bestV(th * D, al * D, tau);
+    if (!best || e < best.e) best = { e, x: [th * D, al * D, v, tau] };
+  }
+  // Polish with Nelder–Mead.
+  const lim = x => [Math.max(-1.2, Math.min(1.2, x[0])), Math.max(-0.5, Math.min(1.4, x[1])), Math.max(0.3, Math.min(120, x[2])), Math.max(tLo - (tHi - tLo), Math.min(tHi, x[3]))];
+  const F = x => { const y = lim(x); return err(y[0], y[1], y[2], y[3]); };
+  const step = [1 * D, 1 * D, 1.5, Math.max(1e-5, (tHi - tLo) / 3)];
+  let S = [best.x];
+  for (let i = 0; i < 4; i++) { const p = best.x.slice(); p[i] += step[i]; S.push(p); }
+  let Fv = S.map(F);
+  for (let it = 0; it < 400; it++) {
+    const ord = Fv.map((v, i) => i).sort((a, b) => Fv[a] - Fv[b]);
+    S = ord.map(i => S[i]); Fv = ord.map(i => Fv[i]);
+    if (Fv[4] - Fv[0] < 1e-9 * (1 + Fv[0])) break;
+    const cen = [0, 1, 2, 3].map(j => (S[0][j] + S[1][j] + S[2][j] + S[3][j]) / 4);
+    const xr = cen.map((c, j) => c + (c - S[4][j])), fr = F(xr);
+    if (fr < Fv[0]) { const xe = cen.map((c, j) => c + 2 * (c - S[4][j])), fe = F(xe); if (fe < fr) { S[4] = xe; Fv[4] = fe; } else { S[4] = xr; Fv[4] = fr; } }
+    else if (fr < Fv[3]) { S[4] = xr; Fv[4] = fr; }
+    else {
+      const xc = cen.map((c, j) => c + 0.5 * (S[4][j] - c)), fc = F(xc);
+      if (fc < Fv[4]) { S[4] = xc; Fv[4] = fc; }
+      else for (let i = 1; i < 5; i++) { S[i] = S[i].map((v, j) => S[0][j] + 0.5 * (v - S[0][j])); Fv[i] = F(S[i]); }
+    }
+  }
+  const x = lim(S[0]);
+  return { dir: x[0] / D, launch: x[1] / D, speed: x[2], tau: x[3], rms: Math.sqrt(Fv[0] / obs.length) };
+}
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const MPH = 2.23694;
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('pgsimclip.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('pgsimclip.' + k, JSON.stringify(v)); } catch (e) {} },
+};
+const cfg = {
+  fps: store.get('fps', 960), fpsOther: store.get('fpsOther', 480),
+  view: store.get('view', 'ground'), hand: store.get('hand', 'R'),
+  rectL: store.get('rectL', 60), rectW: store.get('rectW', 36),
+  ballD: store.get('ballD', 42.7), hfov: store.get('hfov', 0),
+  code: (new URLSearchParams(location.search).get('code') || store.get('code', '')).toUpperCase(),
+  autoSend: store.get('autoSend', true),
+  calG: store.get('calG', null),   // 4 corners, picture coords as fractions of width/height
+  calS: store.get('calS', null),   // 2 points along the target line
+};
+const captureFps = () => cfg.fps || Math.max(15, Number(cfg.fpsOther) || 240);
+let toastT = 0;
+function toast(t, ms = 2600) { const el = $('toast'); el.textContent = t; el.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => (el.style.opacity = 0), ms); }
+
+// ---------- Settings UI ----------
+function seg(id, get, set) {
+  const el = $(id);
+  const paint = () => el.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === String(get())));
+  el.querySelectorAll('button').forEach(b => (b.onclick = () => { set(b.dataset.v); paint(); }));
+  paint();
+}
+seg('fps', () => cfg.fps, v => { cfg.fps = Number(v); store.set('fps', cfg.fps); $('fpsOtherBox').hidden = cfg.fps !== 0; });
+$('fpsOtherBox').hidden = cfg.fps !== 0;
+seg('view', () => cfg.view, v => { cfg.view = v; store.set('view', v); $('rectBox').hidden = v !== 'ground'; draw(); });
+$('rectBox').hidden = cfg.view !== 'ground';
+seg('hand', () => cfg.hand, v => { cfg.hand = v; store.set('hand', v); });
+const num = (id, key) => { const el = $(id); el.value = cfg[key]; el.onchange = () => { const v = Number(el.value); if (Number.isFinite(v)) { cfg[key] = v; store.set(key, v); } }; };
+num('fpsOther', 'fpsOther'); num('rectL', 'rectL'); num('rectW', 'rectW'); num('ballD', 'ballD'); num('hfov', 'hfov');
+$('code').value = cfg.code;
+$('autoSend').checked = cfg.autoSend;
+$('autoSend').onchange = () => { cfg.autoSend = $('autoSend').checked; store.set('autoSend', cfg.autoSend); };
+
+// ---------- Video and frames ----------
+const vid = $('vid'), cv = $('cv'), cg = cv.getContext('2d');
+const pc = document.createElement('canvas'), pg = pc.getContext('2d', { willReadFrequently: true });
+let clip = null;     // { name, vw, vh, PW, PH, fileFps, n }
+let cur = 0, result = null, busy = false;
+function seek(t) {
+  return new Promise(res => {
+    let done = false;
+    const fin = () => { if (done) return; done = true; vid.removeEventListener('seeked', onS); res(); };
+    const onS = () => {
+      if ('requestVideoFrameCallback' in vid) { vid.requestVideoFrameCallback(() => fin()); setTimeout(fin, 40); }
+      else fin();
+    };
+    vid.addEventListener('seeked', onS);
+    vid.currentTime = Math.min(Math.max(0, t), Math.max(0, vid.duration - 1e-3));
+    setTimeout(fin, 2000);
+  });
+}
+const frameTime = i => (i + 0.5) / clip.fileFps;
+async function grab(i) {
+  await seek(frameTime(i));
+  pg.drawImage(vid, 0, 0, clip.PW, clip.PH);
+  return pg.getImageData(0, 0, clip.PW, clip.PH);
+}
+// Calls fn(imageData, frameIndex) for frames i0..i1 in order. fn returns true to stop.
+// rate 0 seeks to every frame (exact); otherwise it plays the video through, which is much faster but can skip
+// frames and occasionally mislabel one, so it's only used for the rough first pass.
+async function walk(i0, i1, rate, fn) {
+  if (!rate || !('requestVideoFrameCallback' in vid)) {
+    for (let i = i0; i <= i1; i++) if (fn(await grab(i), i)) return;
+    return;
+  }
+  if (fn(await grab(i0), i0)) return;
+  let last = i0;
+  await new Promise(res => {
+    let done = false, lastT = -1, stall = 0;
+    const end = () => { if (done) return; done = true; clearInterval(wd); vid.pause(); vid.onended = null; res(); };
+    const cb = (now, meta) => {
+      if (done) return;
+      const i = Math.round(meta.mediaTime * clip.fileFps);
+      if (i > last) {
+        last = i;
+        pg.drawImage(vid, 0, 0, clip.PW, clip.PH);
+        if (fn(pg.getImageData(0, 0, clip.PW, clip.PH), i)) return end();
+      }
+      if (i >= i1) return end();
+      vid.requestVideoFrameCallback(cb);
+    };
+    const wd = setInterval(() => { if (vid.currentTime === lastT) { if (++stall > 12) end(); } else { stall = 0; lastT = vid.currentTime; } }, 250);
+    vid.requestVideoFrameCallback(cb);
+    vid.onended = end;
+    vid.playbackRate = rate;
+    vid.play().catch(end);
+  });
+}
+// How many frames a second the file itself holds (often 30 for slow-mo, whatever it was filmed at).
+function measureFps() {
+  return new Promise(res => {
+    if (!('requestVideoFrameCallback' in vid)) return res(30);
+    const ts = [];
+    let done = false;
+    const finish = () => {
+      if (done) return; done = true; vid.pause();
+      const d = [];
+      for (let i = 1; i < ts.length; i++) { const x = ts[i] - ts[i - 1]; if (x > 1e-4) d.push(x); }
+      d.sort((a, b) => a - b);
+      const med = d.length ? d[d.length >> 1] : 1 / 30;
+      res(Math.max(10, Math.min(1000, 1 / med)));
+    };
+    const cb = (now, meta) => { ts.push(meta.mediaTime); if (ts.length < 24 && !done) vid.requestVideoFrameCallback(cb); else finish(); };
+    vid.requestVideoFrameCallback(cb);
+    vid.playbackRate = 1;
+    vid.play().catch(finish);
+    setTimeout(finish, 1800);
+  });
+}
+$('file').onchange = async e => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!f || busy) return;
+  busy = true; result = null; $('result').hidden = true;
+  setProg(0, 'Opening the clip…');
+  if (vid.src) URL.revokeObjectURL(vid.src);
+  vid.src = URL.createObjectURL(f);
+  try {
+    await new Promise((res, rej) => { vid.onloadeddata = res; vid.onerror = () => rej(new Error('This browser can\'t play that video.')); setTimeout(() => rej(new Error('The video took too long to open.')), 15000); });
+    const fileFps = await measureFps();
+    const vw = vid.videoWidth, vh = vid.videoHeight, k = Math.min(1, 960 / Math.max(vw, vh));
+    clip = { name: f.name, vw, vh, PW: Math.round(vw * k), PH: Math.round(vh * k), fileFps, n: Math.max(1, Math.floor(vid.duration * fileFps)) };
+    pc.width = clip.PW; pc.height = clip.PH;
+    $('stage').style.aspectRatio = `${vw} / ${vh}`;
+    $('empty').hidden = true;
+    $('scrub').max = clip.n - 1;
+    $('bCal').disabled = false; $('bGo').disabled = false;
+    setProg(null);
+    await show(0);
+    busy = false;
+    if (!calOk()) { toast('Calibrate first: it only needs doing once per camera spot.', 3500); return; }
+    analyse();
+  } catch (err) { busy = false; setProg(null); toast(err.message || 'Couldn\'t open that clip.', 4000); }
+};
+function setProg(p, txt) {
+  $('prog').hidden = p == null;
+  if (p == null) return;
+  $('progBar').style.width = Math.round(p * 100) + '%';
+  if (txt) $('progTxt').textContent = txt;
+}
+
+// ---------- Viewer ----------
+async function show(i) {
+  if (!clip) return;
+  cur = Math.max(0, Math.min(clip.n - 1, i));
+  $('scrub').value = cur;
+  await seek(frameTime(cur));
+  draw();
+}
+let scrubBusy = false, scrubWant = null;
+$('scrub').oninput = async () => {
+  scrubWant = Number($('scrub').value);
+  if (scrubBusy || busy) return;
+  scrubBusy = true;
+  while (scrubWant != null) { const i = scrubWant; scrubWant = null; await show(i); }
+  scrubBusy = false;
+};
+$('fPrev').onclick = () => !busy && show(cur - 1);
+$('fNext').onclick = () => !busy && show(cur + 1);
+function stageRect() {
+  const b = cv.getBoundingClientRect();
+  return { w: b.width, h: b.height, left: b.left, top: b.top };
+}
+// Picture fraction (0..1) → canvas pixels.
+const toScr = (r, p) => [p[0] * r.w, p[1] * r.h];
+function draw() {
+  const r = stageRect(), dpr = Math.min(2, devicePixelRatio || 1);
+  if (cv.width !== Math.round(r.w * dpr)) { cv.width = Math.round(r.w * dpr); cv.height = Math.round(r.h * dpr); }
+  cg.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cg.clearRect(0, 0, r.w, r.h);
+  if (!clip) return;
+  cg.drawImage(vid, 0, 0, r.w, r.h);
+  const ov = calib ? calib.pts : cfg.view === 'ground' ? cfg.calG : cfg.calS;
+  // Calibration marks.
+  if (ov && ov.length) {
+    cg.lineWidth = 2; cg.strokeStyle = 'rgba(255,255,255,.9)'; cg.fillStyle = '#fff'; cg.font = '700 13px system-ui';
+    cg.beginPath();
+    ov.forEach((p, i) => { const [x, y] = toScr(r, p); i ? cg.lineTo(x, y) : cg.moveTo(x, y); });
+    if (ov.length === 4) cg.closePath();
+    cg.stroke();
+    ov.forEach((p, i) => { const [x, y] = toScr(r, p); cg.beginPath(); cg.arc(x, y, 5, 0, 7); cg.fill(); cg.fillText(String(i + 1), x + 8, y - 6); });
+    if (!calib && ov.length === 4) {
+      // Arrow toward the target down the middle of the rectangle.
+      const a = toScr(r, [(ov[0][0] + ov[3][0]) / 2, (ov[0][1] + ov[3][1]) / 2]), b = toScr(r, [(ov[1][0] + ov[2][0]) / 2, (ov[1][1] + ov[2][1]) / 2]);
+      arrow(a, b, 'rgba(255,255,255,.75)');
+    } else if (!calib && ov.length === 2) arrow(toScr(r, ov[0]), toScr(r, ov[1]), 'rgba(255,255,255,.85)');
+  }
+  if (result && !calib) {
+    const k = [r.w / clip.PW, r.h / clip.PH], P = q => [q.x * k[0], q.y * k[1]];
+    const R0 = result.rest;
+    const [rx, ry] = P(R0);
+    cg.strokeStyle = '#5fe08a'; cg.lineWidth = 2.5; cg.beginPath(); cg.arc(rx, ry, Math.max(6, R0.r * k[0] * 1.8), 0, 7); cg.stroke();
+    if (result.path && result.path.length > 1) {
+      cg.strokeStyle = 'rgba(255,211,77,.9)'; cg.lineWidth = 2; cg.setLineDash([6, 5]); cg.beginPath();
+      result.path.forEach((q, i) => { const [x, y] = P(q); i ? cg.lineTo(x, y) : cg.moveTo(x, y); });
+      cg.stroke(); cg.setLineDash([]);
+    }
+    for (const q of result.recs) {
+      const [x, y] = P(q);
+      cg.fillStyle = q.i === cur ? '#fff' : '#ffd34d';
+      cg.beginPath(); cg.arc(x, y, q.i === cur ? 6 : 4, 0, 7); cg.fill();
+    }
+    for (const q of result.tape) {
+      const [x, y] = P(q);
+      cg.fillStyle = q.i === cur ? '#fff' : '#ff50be';
+      cg.beginPath(); cg.arc(x, y, 3.5, 0, 7); cg.fill();
+    }
+  }
+  const t = clip ? cur / clip.fileFps : 0;
+  $('fLbl').textContent = `${cur + 1} / ${clip.n}`;
+  $('fLbl').title = `${t.toFixed(2)} s in the file`;
+}
+function arrow(a, b, col) {
+  cg.strokeStyle = col; cg.fillStyle = col; cg.lineWidth = 2; cg.setLineDash([8, 6]);
+  cg.beginPath(); cg.moveTo(a[0], a[1]); cg.lineTo(b[0], b[1]); cg.stroke(); cg.setLineDash([]);
+  const an = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  cg.beginPath(); cg.moveTo(b[0], b[1]); cg.lineTo(b[0] - 12 * Math.cos(an - 0.45), b[1] - 12 * Math.sin(an - 0.45)); cg.lineTo(b[0] - 12 * Math.cos(an + 0.45), b[1] - 12 * Math.sin(an + 0.45)); cg.closePath(); cg.fill();
+  cg.font = '700 13px system-ui'; cg.fillText('target', b[0] + 8, b[1] + 4);
+}
+addEventListener('resize', () => draw());
+
+// ---------- Calibration ----------
+let calib = null;
+const calOk = () => cfg.view === 'ground' ? !!(cfg.calG && cfg.calG.length === 4) : !!(cfg.calS && cfg.calS.length === 2);
+const G_STEPS = [
+  'Tap the rectangle\'s <b>back corner on your side</b> (where you stand, away from the target).',
+  'Now the <b>front corner on your side</b> (toward the target).',
+  'Now the <b>front corner on the far side</b>.',
+  'Last: the <b>back corner on the far side</b>.',
+];
+const S_STEPS = ['Lay a club on the mat pointing at the target. Tap its <b>back end</b>.', 'Now tap the <b>end nearer the target</b>.'];
+function calPrompt() {
+  const steps = cfg.view === 'ground' ? G_STEPS : S_STEPS;
+  $('calTip').innerHTML = `${steps[calib.pts.length]}<div class="row"><button class="btn small" id="cUndo">Undo</button><button class="btn small" id="cCancel">Cancel</button></div>`;
+  $('calTip').hidden = false;
+  $('cUndo').onclick = () => { calib.pts.pop(); calPrompt(); draw(); };
+  $('cCancel').onclick = () => { calib = null; $('calTip').hidden = true; draw(); };
+}
+$('bCal').onclick = () => { if (!clip || busy) return; calib = { pts: [] }; calPrompt(); draw(); };
+cv.addEventListener('pointerdown', e => {
+  if (!calib) return;
+  const r = stageRect();
+  calib.pts.push([(e.clientX - r.left) / r.w, (e.clientY - r.top) / r.h]);
+  const need = cfg.view === 'ground' ? 4 : 2;
+  if (calib.pts.length < need) { calPrompt(); draw(); return; }
+  if (cfg.view === 'ground') {
+    cfg.calG = calib.pts; store.set('calG', cfg.calG);
+    const P = poseNow();
+    if (!P) { toast('Those corners don\'t make a rectangle. Try again.', 3500); cfg.calG = null; calib.pts = []; calPrompt(); draw(); return; }
+    if (P.C[2] > 0) toast('The corners look tapped in the wrong order (the camera came out under the floor). Redo them in the order asked.', 5000);
+    else toast(`Calibrated. Camera about ${(-P.C[2] * 39.37).toFixed(0)} in off the ground.`, 3500);
+  } else { cfg.calS = calib.pts; store.set('calS', cfg.calS); toast('Calibrated. The arrow points at the target.'); }
+  calib = null; $('calTip').hidden = true; draw();
+  if (!busy && clip && !result) analyse();
+});
+function poseNow() {
+  if (!clip || !cfg.calG) return null;
+  const { PW, PH } = clip, cx = PW / 2, cy = PH / 2;
+  const corners = cfg.calG.map(p => [p[0] * PW - cx, p[1] * PH - cy]);
+  const fFallback = (PW / 2) / Math.tan(70 * Math.PI / 360);
+  const fFixed = cfg.hfov > 0 ? (PW / 2) / Math.tan(cfg.hfov * Math.PI / 360) : 0;
+  return Geo.pose(corners, cfg.rectL * 0.0254, cfg.rectW * 0.0254, fFallback, fFixed);
+}
+
+// ---------- Analysis ----------
+$('bGo').onclick = () => analyse();
+async function analyse() {
+  if (!clip || busy) return;
+  if (!calOk()) { toast('Calibrate first.'); return; }
+  busy = true; result = null; $('result').hidden = true;
+  try { const r = await scan(); result = r; report(r); if (r.ok) await show(r.recs[0] ? r.recs[0].i : cur); else draw(); }
+  catch (err) { console.error(err); toast('Something went wrong reading the clip: ' + (err.message || err), 5000); }
+  setProg(null); busy = false;
+}
+async function scan() {
+  const { PW, PH, n } = clip, N = PW * PH;
+  const m = new Uint8Array(N), lab = new Int32Array(N), stack = new Int32Array(N), freq = new Uint16Array(N);
+  // 1. A quick pass through the clip to find the ball at rest and roughly when it leaves.
+  const step = Math.max(1, Math.round(clip.fileFps / 20));
+  const samples = [];
+  let lastI = -1e9;
+  await walk(0, n - 1, 1, (img, i) => {
+    if (i - lastI < step) return;
+    lastI = i;
+    mask(img.data, PW, PH, null, m, isY);
+    for (let p = 0; p < N; p++) freq[p] += m[p];
+    const bl = blobs(m, PW, PH, 4, lab, stack).sort((a, b) => b.n - a.n).slice(0, 10);
+    samples.push({ i, bl });
+    setProg(0.5 * i / n, 'Looking for the ball…');
+  });
+  const minN = Math.max(6, PW * PH * 4e-6);
+  let rest = null, bestS = 0;
+  for (const s of samples) for (const b of s.bl) {
+    if (b.n < minN || !roundish(b)) continue;
+    const r = Math.max(2, b.bw / 2);
+    let sup = 0;
+    for (const s2 of samples) if (s2.bl.some(q => Math.hypot(q.x - b.x, q.y - b.y) < 0.5 * r && q.n > 0.6 * b.n && q.n < 1.6 * b.n)) sup++;
+    if (sup > bestS || (sup === bestS && rest && b.n > rest.n)) { bestS = sup; rest = { x: b.x, y: b.y, n: b.n, r }; }
+  }
+  if (!rest || bestS < 2) return { ok: false, why: 'I couldn\'t find the yellow ball sitting still. Check it\'s in the picture and well lit.' };
+  // Average the matching sightings for a steadier rest position.
+  const near = [];
+  for (const s of samples) { const q = s.bl.find(q => Math.hypot(q.x - rest.x, q.y - rest.y) < 0.5 * rest.r && q.n > 0.6 * rest.n && q.n < 1.6 * rest.n); if (q) near.push(q); }
+  rest = { x: avg(near, 'x'), y: avg(near, 'y'), n: avg(near, 'n'), r: Math.max(2, avg(near.map(q => ({ v: (q.bw + Math.min(q.bw, q.bh)) / 4 })), 'v')) };
+  // Yellow that hardly ever moves (tape, a sign) is scenery.
+  const bg = new Uint8Array(N), keep = Math.ceil(samples.length * 0.6), rr = (2.5 * rest.r) ** 2;
+  for (let p = 0; p < N; p++) if (freq[p] >= keep) { const x = p % PW, y = (p / PW) | 0; if ((x - rest.x) ** 2 + (y - rest.y) ** 2 > rr) bg[p] = 1; }
+  const present = s => s.bl.some(q => Math.hypot(q.x - rest.x, q.y - rest.y) < 0.8 * rest.r && q.n > 0.4 * rest.n);
+  let k0 = -1;
+  for (let k = 0; k < samples.length; k++) {
+    if (!present(samples[k])) continue;
+    const a = samples[k + 1], b = samples[k + 2];
+    if (a && !present(a) && (!b || !present(b))) { k0 = k; break; }
+  }
+  if (k0 < 0) return { ok: false, rest, why: 'The ball never left its spot in this clip. Was the swing in it?' };
+  // 2. Every frame around the moment it leaves.
+  const iA = samples[k0].i, iB = samples[k0 + 1].i;
+  const iStart = Math.max(0, iA - 30), iEnd = Math.min(n - 1, iB + 160);
+  const fps = captureFps();
+  let state = 'rest', lastPresent = null, tGo = null;
+  const recs = [], tape = [];
+  let miss = 0;
+  const rd = 1.6 * rest.r;
+  // Real time comes from counting distinct frames: a repeated frame (it happens when seeking) doesn't count.
+  let k = 0, lastSig = null;
+  await walk(iStart, iEnd, 0, (img, i) => {
+    const px = img.data;
+    let sig = 0;
+    for (let p = 0; p < px.length; p += 4 * 97) sig = (sig * 31 + px[p] + 3 * px[p + 1] + 7 * px[p + 2]) | 0;
+    if (sig === lastSig) return;
+    lastSig = sig;
+    const t = k++ / fps;
+    setProg(0.5 + 0.5 * (i - iStart) / (iEnd - iStart + 1), 'Following the ball frame by frame…');
+    // Pink tape on the club head.
+    if (state !== 'done') {
+      mask(px, PW, PH, null, m, isP);
+      const tb = blobs(m, PW, PH, 3, lab, stack).sort((a, b) => b.n - a.n)[0];
+      if (tb) tape.push({ x: tb.x, y: tb.y, n: tb.n, t, i });
+    }
+    if (state === 'done') return true;
+    mask(px, PW, PH, bg, m, state === 'rest' ? isY : isYL);
+    if (state === 'rest') {
+      let c = 0;
+      const xa = Math.max(0, Math.floor(rest.x - rd)), xb = Math.min(PW - 1, Math.ceil(rest.x + rd)), ya = Math.max(0, Math.floor(rest.y - rd)), yb = Math.min(PH - 1, Math.ceil(rest.y + rd));
+      for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) if (m[y * PW + x] && (x - rest.x) ** 2 + (y - rest.y) ** 2 <= rd * rd) c++;
+      if (c >= 0.5 * rest.n) { lastPresent = { i, t }; return; }
+      if (i < iA || !lastPresent) return;
+      state = 'flight'; tGo = t; miss = 0;
+      mask(px, PW, PH, bg, m, isYL);
+    }
+    // Flight.
+    const bl = blobs(m, PW, PH, 2, lab, stack).filter(b => b.n >= 3 && b.n < 12 * rest.n && b.x - b.bw / 2 > 1.5 && b.y - b.bh / 2 > 1.5 && b.x + b.bw / 2 < PW - 1.5 && b.y + b.bh / 2 < PH - 1.5 && Math.hypot(b.x - rest.x, b.y - rest.y) > 0.6 * rest.r);
+    let pick = null;
+    if (bl.length) {
+      if (!recs.length) pick = bl.filter(b => Math.hypot(b.x - rest.x, b.y - rest.y) < 0.5 * PW).sort((a, c) => c.n - a.n)[0] || null;
+      else {
+        const a = recs[recs.length - 1], z = recs[recs.length - 2] || rest;
+        const k = recs.length > 1 ? (t - a.t) / Math.max(1e-9, a.t - z.t) : 1;
+        const ex = a.x + (a.x - z.x) * k, ey = a.y + (a.y - z.y) * k;
+        pick = bl.sort((p, q) => Math.hypot(p.x - ex, p.y - ey) - Math.hypot(q.x - ex, q.y - ey))[0];
+        const back = (pick.x - a.x) * (a.x - z.x) + (pick.y - a.y) * (a.y - z.y) < 0;
+        if (Math.hypot(pick.x - ex, pick.y - ey) > Math.max(0.2 * PW, 3 * Math.hypot(a.x - z.x, a.y - z.y)) || back) pick = null;
+      }
+    }
+    if (pick) { recs.push({ x: pick.x, y: pick.y, n: pick.n, bw: pick.bw, bh: pick.bh, t, i }); miss = 0; }
+    else miss++;
+    if ((recs.length && miss >= 3) || recs.length >= 24 || (!recs.length && miss >= 8)) {
+      if (!recs.length) { state = 'rest'; return; }
+      state = 'done';
+      return true;
+    }
+  });
+  if (!recs.length) return { ok: false, rest, why: 'The ball left its spot but I never saw it in flight. Usually blur or the ball leaving the picture: add light or widen the shot.' };
+  if (recs.length < 2) return { ok: false, rest, recs, tape: [], why: 'I only saw the ball in one frame after impact. Widen the shot or check the frame rate setting.' };
+  return finish({ rest, recs, tape: tape.filter(q => q.t <= (tGo ?? 0) + 2 / fps), tRest: lastPresent.t, tGo, fps });
+}
+const avg = (a, key) => a.reduce((s, q) => s + q[key], 0) / a.length;
+
+function finish(d) {
+  const { PW, PH } = clip, cx = PW / 2, cy = PH / 2, Rb = cfg.ballD / 2000;
+  const out = { ok: true, rest: d.rest, recs: d.recs, tape: d.tape, notes: [], frames: d.recs.length };
+  const recs = d.recs.slice(0, 16);
+  if (cfg.view === 'ground') {
+    const P = poseNow();
+    if (!P) return { ok: false, why: 'The calibration doesn\'t work out. Redo it.' };
+    if (P.C[2] > 0) out.notes.push({ warn: 1, t: 'The calibration corners look out of order. Redo them.' });
+    const P0 = Geo.onPlane(P, d.rest.x - cx, d.rest.y - cy, -Rb);
+    if (!P0) return { ok: false, why: 'The ball doesn\'t sit on the calibrated ground. Redo the calibration.' };
+    const expR = P.f * Rb / Geo.toCam(P, P0)[2], ratio = d.rest.r / expR;
+    if (ratio < 0.65 || ratio > 1.5) out.notes.push({ warn: 1, t: `The ball looks ${ratio < 1 ? 'smaller' : 'bigger'} than the calibration expects (${Math.round(ratio * 100)}%). Check the rectangle size and that the corners were tapped accurately.` });
+    const obs = recs.map(q => ({ x: q.x - cx, y: q.y - cy, t: q.t }));
+    const fit = fitFlight(P, P0, obs, d.tRest, recs[0].t);
+    const sign = cfg.hand === 'L' ? -1 : 1;
+    out.speed = fit.speed; out.launch = fit.launch; out.dir = sign * fit.dir; out.rms = fit.rms; out.tau = fit.tau;
+    if (fit.rms > 3 * Math.max(1, d.rest.r / 2)) out.notes.push({ warn: 1, t: `The flight didn't fit a straight line well (off by ${fit.rms.toFixed(1)} px). The ball may have been mixed up with something else yellow.` });
+    if (P.how === 'guess') out.notes.push({ t: 'Couldn\'t work out the zoom from the rectangle, so I assumed a normal 1× lens. If direction looks off, set the field of view in More settings.' });
+    // The traced line for the viewer.
+    const D = Math.PI / 180, th = fit.dir * D, al = fit.launch * D;
+    out.path = [];
+    for (let s = 0; s <= 0.25; s += 0.004) {
+      const X = [P0[0] + fit.speed * s * Math.cos(al) * Math.cos(th), P0[1] + fit.speed * s * Math.cos(al) * Math.sin(th), P0[2] - fit.speed * s * Math.sin(al) + 4.9 * s * s];
+      const c = Geo.toCam(P, X);
+      if (c[2] < 0.1) break;
+      const x = P.f * c[0] / c[2] + cx, y = P.f * c[1] / c[2] + cy;
+      out.path.push({ x, y });
+      if (x < -PW || x > 2 * PW || y < -PH || y > 2 * PH) break;
+    }
+    // Club: tape positions on a plane just above the ground, the last two before impact.
+    const tp = d.tape.filter(q => q.t <= fit.tau + 0.5 / d.fps);
+    if (tp.length >= 2) {
+      const a = tp[Math.max(0, tp.length - 4)], b = tp[tp.length - 1];
+      const A = Geo.onPlane(P, a.x - cx, a.y - cy, -0.02), B = Geo.onPlane(P, b.x - cx, b.y - cy, -0.02);
+      if (A && B && b.t > a.t) {
+        const vx = (B[0] - A[0]) / (b.t - a.t), vy = (B[1] - A[1]) / (b.t - a.t), v = Math.hypot(vx, vy);
+        if (v > 3 && v < 80 && vx > 0) { out.clubSpeed = v; out.clubPath = sign * Math.atan2(vy, vx) / D; }
+      }
+    }
+  } else {
+    const a = cfg.calS[0], b = cfg.calS[1];
+    let ux = (b[0] - a[0]) * PW, uy = (b[1] - a[1]) * PH;
+    const L = Math.hypot(ux, uy); ux /= L; uy /= L;
+    let nx = uy, ny = -ux;
+    if (ny > 0) { nx = -nx; ny = -ny; }
+    const R = d.rest, mpp = (cfg.ballD / 1000) / (2 * R.r);
+    let sa = 0, su = 0;
+    for (const q of recs) { const dx = q.x - R.x, dy = q.y - R.y; sa += dx * ux + dy * uy; su += dx * nx + dy * ny; }
+    if (sa < 0) out.notes.push({ warn: 1, t: 'The ball went the opposite way to the calibration arrow. Redo the calibration.' });
+    out.launch = Math.atan2(su, Math.abs(sa)) * 180 / Math.PI;
+    const f = recs[0], l = recs[recs.length - 1];
+    out.speed = Math.hypot(l.x - f.x, l.y - f.y) * mpp / (l.t - f.t);
+    out.dir = null;
+    out.path = [{ x: R.x, y: R.y }, ...recs.map(q => ({ x: q.x, y: q.y }))];
+    const tp = d.tape.filter(q => q.t <= d.tGo + 0.5 / d.fps);
+    if (tp.length >= 2) {
+      const p = tp[tp.length - 2], q = tp[tp.length - 1];
+      const v = Math.hypot(q.x - p.x, q.y - p.y) * mpp / (q.t - p.t);
+      const along = (q.x - p.x) * ux + (q.y - p.y) * uy, up = (q.x - p.x) * nx + (q.y - p.y) * ny;
+      if (v > 3 && v < 80 && along > 0) { out.clubSpeed = v; out.attack = Math.atan2(up, along) * 180 / Math.PI; }
+    }
+    out.notes.push({ t: 'Side-on gives speed and launch. Film from behind at 45° with the ground rectangle to get direction too.' });
+  }
+  const mph = out.speed * MPH;
+  if (mph > 230) out.notes.push({ warn: 1, t: 'That\'s faster than any golf shot. Check "How it was filmed": the frame rate may be set too high.' });
+  else if (mph < 8) out.notes.push({ warn: 1, t: 'That\'s very slow. If it was a full swing, check "How it was filmed": the frame rate may be set too low, or the ball left during normal-speed footage.' });
+  if (out.frames < 3) out.notes.push({ t: 'Only two frames of the ball, so treat the numbers as rough.' });
+  return out;
+}
+
+function report(r) {
+  $('result').hidden = false;
+  const notes = $('notes');
+  notes.innerHTML = '';
+  const add = (t, warn) => { const li = document.createElement('li'); li.textContent = t; if (warn) li.className = 'warn'; notes.appendChild(li); };
+  if (!r.ok) {
+    ['rSpeed', 'rLaunch', 'rDir', 'rFrames'].forEach(id => ($(id).textContent = '–'));
+    $('rDirU').textContent = ''; $('sClub').hidden = true; $('sPath').hidden = true;
+    add(r.why, 1); $('bSend').disabled = true;
+    return;
+  }
+  $('rSpeed').textContent = (r.speed * MPH).toFixed(1);
+  $('rLaunch').textContent = r.launch.toFixed(1);
+  if (r.dir != null) { $('rDir').textContent = Math.abs(r.dir).toFixed(1); $('rDirU').textContent = Math.abs(r.dir) < 0.5 ? '° straight' : `° ${r.dir > 0 ? 'right' : 'left'}`; }
+  else { $('rDir').textContent = '–'; $('rDirU').textContent = ''; }
+  $('rFrames').textContent = r.frames;
+  $('sClub').hidden = r.clubSpeed == null;
+  if (r.clubSpeed != null) $('rClub').textContent = (r.clubSpeed * MPH).toFixed(0);
+  $('sPath').hidden = r.clubPath == null && r.attack == null;
+  if (r.clubPath != null) { $('rPathL').textContent = 'Club path'; $('rPath').textContent = Math.abs(r.clubPath).toFixed(1); $('rPathU').textContent = Math.abs(r.clubPath) < 0.5 ? '° square' : `° ${r.clubPath > 0 ? 'in-to-out' : 'out-to-in'}`; }
+  else if (r.attack != null) { $('rPathL').textContent = 'Attack angle'; $('rPath').textContent = (r.attack > 0 ? '+' : '') + r.attack.toFixed(1); $('rPathU').textContent = '°'; }
+  for (const n of r.notes) add(n.t, n.warn);
+  $('bSend').disabled = !(conn && conn.open);
+  if (cfg.autoSend && conn && conn.open) sendShot(r);
+  else if (cfg.autoSend && cfg.code) add('Not sent: the TV isn\'t linked right now.', 1);
+}
+
+// ---------- Link to the TV (same as the live cameras) ----------
+let peer = null, conn = null, retry = 0;
+const tv = { mode: 'ball' };
+function setLink(on, txt) { $('linkDot').classList.toggle('on', on); $('linkTxt').textContent = txt; $('bSend').disabled = !(on && result && result.ok); }
+function connect() {
+  if (!cfg.code || cfg.code.length !== 4) return;
+  if (typeof Peer === 'undefined') { setLink(false, 'Link library didn\'t load'); return; }
+  clearTimeout(retry);
+  if (!peer || peer.destroyed) {
+    peer = new Peer({ debug: 0 });
+    peer.on('open', () => dial());
+    peer.on('error', e => { setLink(false, e.type === 'peer-unavailable' ? `TV ${cfg.code} not found` : 'Link error'); retry = setTimeout(connect, 4000); });
+    peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+  } else dial();
+}
+function dial() {
+  setLink(false, `Finding TV ${cfg.code}…`);
+  try { conn && conn.close(); } catch (e) {}
+  conn = peer.connect('a88pgsim-' + cfg.code.toLowerCase(), { reliable: true });
+  conn.on('open', () => { setLink(true, `TV ${cfg.code}`); send({ t: 'hello', role: 'side' }); send({ t: 'status', role: 'side', ready: true }); });
+  conn.on('data', m => {
+    if (!m || typeof m !== 'object') return;
+    if (m.t === 'state') { tv.mode = ['ball', 'noball', 'compare'].includes(m.mode) ? m.mode : 'ball'; $('tvLine').textContent = String(m.line || ''); }
+    else if (m.t === 'toast') toast(String(m.text || ''), 3000);
+  });
+  conn.on('close', () => { setLink(false, 'TV disconnected'); retry = setTimeout(connect, 3000); });
+}
+function send(m) { if (conn && conn.open) try { conn.send(m); } catch (e) {} }
+function sendShot(r) {
+  if (!r || !r.ok) return;
+  send({ t: 'shot', role: 'side', kind: 'ball', launch: r.launch, speed: r.speed, dir: r.dir, frames: r.frames, src: 'clip' });
+  if (tv.mode === 'compare' && r.clubSpeed != null) send({ t: 'shot', role: 'side', kind: 'club', clubSpeed: r.clubSpeed, attack: r.attack ?? null, height: null, src: 'clip' });
+  toast('Sent to the TV.');
+}
+$('bSend').onclick = () => sendShot(result);
+$('bLink').onclick = () => {
+  cfg.code = $('code').value.trim().toUpperCase();
+  store.set('code', cfg.code);
+  if (cfg.code.length !== 4) { toast('The TV code is 4 letters, shown on the TV\'s start screen.'); return; }
+  connect();
+};
+connect();
+draw();
+// For testing.
+window.__clip = { cfg, get result() { return result; }, get busy() { return busy; } };
+}
+</script>
+</body>
+</html>
