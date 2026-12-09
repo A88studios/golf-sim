@@ -144,7 +144,7 @@
         </div>
         <span class="lbl">Ball colour</span>
         <div class="seg" id="ballCol">
-          <button data-v="yellow">Yellow</button><button data-v="orange">Orange</button><button data-v="white">White</button><button data-v="pick">Tap the ball<small id="pickSw">pick from the video</small></button>
+          <button data-v="yellow">Yellow</button><button data-v="orange">Orange</button><button data-v="red">Red</button><button data-v="blue">Blue</button><button data-v="white">White</button><button data-v="pick">Tap the ball<small id="pickSw">pick from the video</small></button>
         </div>
         <label class="chk"><input type="checkbox" id="showMask"> Highlight what it thinks is the ball (pink)</label>
         <p class="hint">If the mat or something else lights up pink too, pick a different ball colour or put a towel down.</p>
@@ -203,7 +203,7 @@ function colourTest(spec, loose) {
     return dh <= hw;
   };
 }
-const BALL_PRESETS = { yellow: { h: 54, hw: 13, s: 0.45, v: 0.38 }, orange: { h: 24, hw: 13, s: 0.5, v: 0.35 }, white: { white: true } };
+const BALL_PRESETS = { yellow: { h: 54, hw: 13, s: 0.45, v: 0.38 }, orange: { h: 24, hw: 13, s: 0.5, v: 0.35 }, red: { h: 356, hw: 13, s: 0.5, v: 0.3 }, blue: { h: 215, hw: 20, s: 0.4, v: 0.25 }, white: { white: true } };
 let isY = colourTest(BALL_PRESETS.yellow, false), isYL = colourTest(BALL_PRESETS.yellow, true);
 const isP = (r, g, b) => r > 140 && b > 80 && g < 0.62 * Math.min(r, b) && r > g + 70;
 function mask(px, w, h, bg, out, test) {
