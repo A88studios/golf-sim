@@ -22,10 +22,10 @@
   @media (max-width: 820px) { .grid { grid-template-columns: minmax(0, 1fr); } }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
   #stage { position: relative; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 16 / 9; width: 100%; margin: 0 auto; display: flex; align-items: center; justify-content: center; touch-action: manipulation; }
-  #cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
   #empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); text-align: center; padding: 20px; }
   #empty b { color: var(--ink); font-size: 18px; }
-  #calTip { position: absolute; left: 10px; right: 10px; top: 10px; background: rgba(9,22,15,.9); border: 2px solid var(--accent); border-radius: 12px; padding: 10px 12px; font-weight: 600; font-size: 15px; text-align: center; }
+  #calTip { margin-top: 10px; background: rgba(9,22,15,.9); border: 2px solid var(--accent); border-radius: 12px; padding: 10px 12px; font-weight: 600; font-size: 15px; text-align: center; }
   #calTip .row { display: flex; gap: 8px; justify-content: center; margin-top: 8px; }
   .scrub { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
   .scrub input { flex: 1; accent-color: var(--accent); }
@@ -81,8 +81,8 @@
         <div id="stage">
           <canvas id="cv"></canvas>
           <div id="empty"><b>Load a slow-mo clip of one swing</b><span>Super slow-mo (960) or slow-mo (240) from the S23 both work.</span></div>
-          <div id="calTip" hidden></div>
         </div>
+        <div id="calTip" hidden></div>
         <div class="scrub">
           <button id="fPrev" aria-label="Previous frame">◀</button>
           <input type="range" id="scrub" min="0" max="0" value="0" aria-label="Frame">
@@ -568,6 +568,19 @@ function draw() {
       cg.beginPath(); cg.arc(x, y, 3.5, 0, 7); cg.fill();
     }
   }
+  // Magnifier while placing or dragging a corner.
+  if (drag) {
+    const q = drag.pts[drag.i], [x, y] = toScr(r, q), R = Math.min(56, r.h / 2 - 4), Z = 3;
+    // Beside the finger, on whichever side has room, so the finger never covers it.
+    const lx = x > r.w / 2 ? Math.max(R + 4, x - R - 36) : Math.min(r.w - R - 4, x + R + 36), ly = Math.min(r.h - R - 4, Math.max(R + 4, y));
+    const hs = (R / Z) * (clip.vw / r.w);
+    cg.save(); cg.beginPath(); cg.arc(lx, ly, R, 0, 7); cg.clip();
+    cg.fillStyle = '#000'; cg.fillRect(lx - R, ly - R, 2 * R, 2 * R);
+    cg.drawImage(vid, q[0] * clip.vw - hs, q[1] * clip.vh - hs, 2 * hs, 2 * hs, lx - R, ly - R, 2 * R, 2 * R);
+    cg.restore();
+    cg.strokeStyle = '#ffd34d'; cg.lineWidth = 2; cg.beginPath(); cg.arc(lx, ly, R, 0, 7); cg.stroke();
+    cg.strokeStyle = '#fff'; cg.lineWidth = 1.5; cg.beginPath(); cg.moveTo(lx - 12, ly); cg.lineTo(lx + 12, ly); cg.moveTo(lx, ly - 12); cg.lineTo(lx, ly + 12); cg.stroke();
+  }
   const t = clip ? cur / clip.fileFps : 0;
   $('fLbl').textContent = `${cur + 1} / ${clip.n}`;
   $('fLbl').title = `${t.toFixed(2)} s in the file`;
@@ -593,7 +606,7 @@ const G_STEPS = [
 const S_STEPS = ['Lay a club on the mat pointing at the target. Tap its <b>back end</b>.', 'Now tap the <b>end nearer the target</b>.'];
 function calPrompt() {
   const steps = cfg.view === 'ground' ? G_STEPS : S_STEPS;
-  $('calTip').innerHTML = `${steps[calib.pts.length]}<div class="row"><button class="btn small" id="cUndo">Undo</button><button class="btn small" id="cCancel">Cancel</button></div>`;
+  $('calTip').innerHTML = `${steps[calib.pts.length]}<br><small style="font-weight:400;color:var(--muted)">Press and slide to place it exactly.</small><div class="row"><button class="btn small" id="cUndo">Undo</button><button class="btn small" id="cCancel">Cancel</button></div>`;
   $('calTip').hidden = false;
   $('cUndo').onclick = () => { calib.pts.pop(); calPrompt(); draw(); };
   $('cCancel').onclick = () => { calib = null; $('calTip').hidden = true; draw(); };
@@ -608,22 +621,53 @@ $('bReset').onclick = () => {
   draw();
   toast(clip ? 'Cleared. Tap Calibrate to mark the corners again.' : 'Cleared.');
 };
+// Tap to place a corner; press and slide to nudge it (a magnifier shows what's under your finger).
+// Saved corners can be dragged too, and the clip is re-analysed when you let go.
+let drag = null;
+const NEED = () => cfg.view === 'ground' ? 4 : 2;
+const savedPts = () => cfg.view === 'ground' ? cfg.calG : cfg.calS;
+function evPt(e) { const r = stageRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.w)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.h))]; }
 cv.addEventListener('pointerdown', e => {
-  if (!calib) return;
-  const r = stageRect();
-  calib.pts.push([(e.clientX - r.left) / r.w, (e.clientY - r.top) / r.h]);
-  const need = cfg.view === 'ground' ? 4 : 2;
-  if (calib.pts.length < need) { calPrompt(); draw(); return; }
+  if (!clip || busy) return;
+  const p = evPt(e), r = stageRect();
+  const list = calib ? calib.pts : savedPts();
+  let best = -1, bd = 30;
+  (list || []).forEach((q, i) => { const d = Math.hypot((q[0] - p[0]) * r.w, (q[1] - p[1]) * r.h); if (d < bd) { bd = d; best = i; } });
+  if (best >= 0) drag = { i: best, pts: list };
+  else if (calib && calib.pts.length < NEED()) { calib.pts.push(p); drag = { i: calib.pts.length - 1, pts: calib.pts }; }
+  else return;
+  e.preventDefault();
+  try { cv.setPointerCapture(e.pointerId); } catch (x) {}
+  draw();
+});
+cv.addEventListener('pointermove', e => { if (!drag) return; drag.pts[drag.i] = evPt(e); draw(); });
+function endDrag() {
+  if (!drag) return;
+  drag = null;
+  if (calib) {
+    if (calib.pts.length < NEED()) { calPrompt(); draw(); return; }
+    finishCal(calib.pts);
+    return;
+  }
+  // A saved corner was nudged.
+  store.set(cfg.view === 'ground' ? 'calG' : 'calS', savedPts());
+  draw();
+  if (cfg.view === 'ground' && !poseNow()) { toast('Those corners don\'t make a rectangle. Nudge them back or tap Reset.', 3500); return; }
+  if (!busy) analyse();
+}
+cv.addEventListener('pointerup', endDrag);
+cv.addEventListener('pointercancel', endDrag);
+function finishCal(pts) {
   if (cfg.view === 'ground') {
-    cfg.calG = calib.pts; store.set('calG', cfg.calG);
+    cfg.calG = pts; store.set('calG', cfg.calG);
     const P = poseNow();
     if (!P) { toast('Those corners don\'t make a rectangle. Try again.', 3500); cfg.calG = null; calib.pts = []; calPrompt(); draw(); return; }
     if (P.C[2] > 0) toast('The corners look tapped in the wrong order (the camera came out under the floor). Redo them in the order asked.', 5000);
-    else toast(`Calibrated. Camera about ${(-P.C[2] * 39.37).toFixed(0)} in off the ground.`, 3500);
-  } else { cfg.calS = calib.pts; store.set('calS', cfg.calS); toast('Calibrated. The arrow points at the target.'); }
+    else toast(`Calibrated. Camera about ${(-P.C[2] * 39.37).toFixed(0)} in off the ground. You can still drag a corner to nudge it.`, 4000);
+  } else { cfg.calS = pts; store.set('calS', cfg.calS); toast('Calibrated. The arrow points at the target.'); }
   calib = null; $('calTip').hidden = true; draw();
   if (!busy && clip) analyse();
-});
+}
 function poseNow() {
   if (!clip || !cfg.calG) return null;
   const { PW, PH } = clip, cx = PW / 2, cy = PH / 2;
@@ -810,6 +854,7 @@ function finish(d) {
     }
     out.notes.push({ t: 'Side-on gives speed and launch. Film from behind at 45° with the ground rectangle to get direction too.' });
   }
+  if (out.launch < -3 || (out.dir != null && Math.abs(out.dir) > 35)) out.notes.push({ warn: 1, t: 'That doesn\'t look like a real shot (ball going down or way off line). Usually the corners are in the wrong order or slightly off, or something else yellow got followed. Scrub through the clip: the yellow dots should sit on the ball.' });
   const mph = out.speed * MPH;
   if (mph > 230) out.notes.push({ warn: 1, t: 'That\'s faster than any golf shot. Check "How it was filmed": the frame rate may be set too high.' });
   else if (mph < 8) out.notes.push({ warn: 1, t: 'That\'s very slow. If it was a full swing, check "How it was filmed": the frame rate may be set too low, or the ball left during normal-speed footage.' });
