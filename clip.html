@@ -549,20 +549,20 @@ function draw() {
   }
   if (result && !calib) {
     const k = [r.w / clip.PW, r.h / clip.PH], P = q => [q.x * k[0], q.y * k[1]];
+    // A failed analysis may have no ball position, flight or tape to draw.
     const R0 = result.rest;
-    const [rx, ry] = P(R0);
-    cg.strokeStyle = '#5fe08a'; cg.lineWidth = 2.5; cg.beginPath(); cg.arc(rx, ry, Math.max(6, R0.r * k[0] * 1.8), 0, 7); cg.stroke();
+    if (R0) { const [rx, ry] = P(R0); cg.strokeStyle = '#5fe08a'; cg.lineWidth = 2.5; cg.beginPath(); cg.arc(rx, ry, Math.max(6, R0.r * k[0] * 1.8), 0, 7); cg.stroke(); }
     if (result.path && result.path.length > 1) {
       cg.strokeStyle = 'rgba(255,211,77,.9)'; cg.lineWidth = 2; cg.setLineDash([6, 5]); cg.beginPath();
       result.path.forEach((q, i) => { const [x, y] = P(q); i ? cg.lineTo(x, y) : cg.moveTo(x, y); });
       cg.stroke(); cg.setLineDash([]);
     }
-    for (const q of result.recs) {
+    for (const q of result.recs || []) {
       const [x, y] = P(q);
       cg.fillStyle = q.i === cur ? '#fff' : '#ffd34d';
       cg.beginPath(); cg.arc(x, y, q.i === cur ? 6 : 4, 0, 7); cg.fill();
     }
-    for (const q of result.tape) {
+    for (const q of result.tape || []) {
       const [x, y] = P(q);
       cg.fillStyle = q.i === cur ? '#fff' : '#ff50be';
       cg.beginPath(); cg.arc(x, y, 3.5, 0, 7); cg.fill();
