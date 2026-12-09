@@ -463,7 +463,18 @@ $('file').onchange = async e => {
   if (vid.src) URL.revokeObjectURL(vid.src);
   vid.src = URL.createObjectURL(f);
   try {
-    await new Promise((res, rej) => { vid.onloadeddata = res; vid.onerror = () => rej(new Error('This browser can\'t play that video.')); setTimeout(() => rej(new Error('The video took too long to open.')), 15000); });
+    // iPhones (Safari) won't load a video's frames until it's played, so give it a quick muted play once it opens.
+    await new Promise((res, rej) => {
+      let done = false;
+      const ok = () => { if (done) return; done = true; vid.pause(); res(); };
+      vid.onloadeddata = ok; vid.oncanplay = ok;
+      vid.onloadedmetadata = () => { setProg(0, 'Reading the video…'); const p = vid.play(); if (p) p.then(() => { if (vid.readyState >= 2) ok(); }).catch(() => {}); };
+      vid.onerror = () => { done = true; rej(new Error('This browser can\'t play that video.')); };
+      setTimeout(() => { if (!done) { done = true; rej(new Error('The video took too long to open. Try trimming it shorter.')); } }, 45000);
+      vid.load();
+    });
+    vid.onloadeddata = vid.oncanplay = vid.onloadedmetadata = null;
+    await seek(0);
     const fileFps = await measureFps();
     const vw = vid.videoWidth, vh = vid.videoHeight, k = Math.min(1, 960 / Math.max(vw, vh));
     clip = { name: f.name, vw, vh, PW: Math.round(vw * k), PH: Math.round(vh * k), fileFps, n: Math.max(1, Math.floor(vid.duration * fileFps)) };
