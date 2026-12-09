@@ -147,7 +147,7 @@
           <button data-v="yellow">Yellow</button><button data-v="orange">Orange</button><button data-v="red">Red</button><button data-v="blue">Blue</button><button data-v="white">White</button><button data-v="pick">Tap the ball<small id="pickSw">pick from the video</small></button>
         </div>
         <label class="chk"><input type="checkbox" id="showMask"> Highlight what it thinks is the ball (pink)</label>
-        <p class="hint">If the mat or something else lights up pink too, pick a different ball colour or put a towel down.</p>
+        <p class="hint">Only the area inside the dashed outline is searched for the ball in flight, so pink outside it (your shirt, skin) is ignored. If the mat inside it lights up, pick a different ball colour or put a towel down.</p>
 
         <span class="lbl">Golfer</span>
         <div class="seg" id="hand"><button data-v="R">Right-handed</button><button data-v="L">Left-handed</button></div>
@@ -193,7 +193,7 @@ function colourTest(spec, loose) {
     const sMax = loose ? 0.26 : 0.16, vMin = loose ? 0.68 : 0.8;
     return (r, g, b) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b); return mx > vMin * 255 && mx - mn < sMax * mx; };
   }
-  const hw = spec.hw + (loose ? 7 : 0), sMin = spec.s * (loose ? 0.72 : 1), vMin = spec.v * 255 * (loose ? 0.78 : 1), h0 = spec.h;
+  const hw = spec.hw + (loose ? (spec.hwL ?? 7) : 0), sMin = spec.s * (loose ? 0.72 : 1), vMin = spec.v * 255 * (loose ? 0.78 : 1), h0 = spec.h;
   return (r, g, b) => {
     const mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b), d = mx - mn;
     if (mx < vMin || d < sMin * mx || d === 0) return false;
@@ -203,7 +203,7 @@ function colourTest(spec, loose) {
     return dh <= hw;
   };
 }
-const BALL_PRESETS = { yellow: { h: 54, hw: 13, s: 0.45, v: 0.38 }, orange: { h: 24, hw: 13, s: 0.5, v: 0.35 }, red: { h: 356, hw: 13, s: 0.5, v: 0.3 }, blue: { h: 215, hw: 20, s: 0.4, v: 0.25 }, white: { white: true } };
+const BALL_PRESETS = { yellow: { h: 54, hw: 13, s: 0.45, v: 0.38 }, orange: { h: 24, hw: 13, s: 0.5, v: 0.35 }, red: { h: 357, hw: 10, hwL: 4, s: 0.55, v: 0.3 }, blue: { h: 215, hw: 20, s: 0.4, v: 0.25 }, white: { white: true } };
 let isY = colourTest(BALL_PRESETS.yellow, false), isYL = colourTest(BALL_PRESETS.yellow, true);
 const isP = (r, g, b) => r > 140 && b > 80 && g < 0.62 * Math.min(r, b) && r > g + 70;
 function mask(px, w, h, bg, out, test) {
@@ -599,6 +599,13 @@ function draw() {
     maskCanvas.getContext('2d').putImageData(img, 0, 0);
     cg.drawImage(maskCanvas, 0, 0, r.w, r.h);
   }
+  if (result && result.roiPoly && $('showMask').checked) {
+    // Dashed outline: the only area searched for the ball in flight.
+    const k = [r.w / clip.PW, r.h / clip.PH];
+    cg.save(); cg.strokeStyle = 'rgba(255,255,255,.85)'; cg.lineWidth = 1.5; cg.setLineDash([5, 5]); cg.beginPath();
+    result.roiPoly.forEach((q, i) => { const x = q[0] * k[0], y = q[1] * k[1]; i ? cg.lineTo(x, y) : cg.moveTo(x, y); });
+    cg.closePath(); cg.stroke(); cg.restore();
+  }
   const ov = calib ? calib.pts : cfg.view === 'ground' ? cfg.calG : cfg.calS;
   // Calibration marks.
   if (ov && ov.length) {
@@ -840,9 +847,10 @@ async function scan() {
     setProg(0.5 * i / n, 'Looking for the ball…');
   });
   const minN = Math.max(6, PW * PH * 4e-6);
+  const restZone = restArea();
   let rest = null, bestS = 0;
   for (const s of samples) for (const b of s.bl) {
-    if (b.n < minN || !roundish(b)) continue;
+    if (b.n < minN || !roundish(b) || (restZone && !inPoly(b.x, b.y, restZone))) continue;
     const r = Math.max(2, b.bw / 2);
     let sup = 0;
     for (const s2 of samples) if (s2.bl.some(q => Math.hypot(q.x - b.x, q.y - b.y) < 0.5 * r && q.n > 0.6 * b.n && q.n < 1.6 * b.n)) sup++;
@@ -864,6 +872,17 @@ async function scan() {
     if (freqS[p] >= keep) bg[p] = 1;
     if (freq[p] >= keep) bgL[p] = 1;
   }
+  // Only look for the ball where it can actually fly: the ground in front of it and the air above that.
+  // Everything else (the golfer, shirt, skin, background) is ignored whatever its colour.
+  const roiPoly = flightArea(rest);
+  if (roiPoly) {
+    const xs = roiPoly.map(q => q[0]), ys = roiPoly.map(q => q[1]);
+    const bx0 = Math.max(0, Math.floor(Math.min(...xs))), bx1 = Math.min(PW - 1, Math.ceil(Math.max(...xs))), by0 = Math.max(0, Math.floor(Math.min(...ys))), by1 = Math.min(PH - 1, Math.ceil(Math.max(...ys)));
+    for (let p = 0; p < N; p++) {
+      const x = p % PW, y = (p / PW) | 0;
+      if (x < bx0 || x > bx1 || y < by0 || y > by1 || !inPoly(x, y, roiPoly)) { bg[p] = 1; bgL[p] = 1; }
+    }
+  }
   const present = s => s.bl.some(q => Math.hypot(q.x - rest.x, q.y - rest.y) < 0.8 * rest.r && q.n > 0.4 * rest.n);
   let k0 = -1;
   for (let k = 0; k < samples.length; k++) {
@@ -871,7 +890,7 @@ async function scan() {
     const a = samples[k + 1], b = samples[k + 2];
     if (a && !present(a) && (!b || !present(b))) { k0 = k; break; }
   }
-  if (k0 < 0) return { ok: false, rest, why: 'The ball never left its spot in this clip. Was the swing in it?' };
+  if (k0 < 0) return { ok: false, rest, roiPoly, why: 'The ball never left its spot in this clip. Was the swing in it?' };
   // 2. Every frame around the moment it leaves.
   const iA = samples[k0].i, iB = samples[k0 + 1].i;
   const iStart = Math.max(0, iA - 30), iEnd = Math.min(n - 1, iB + 160);
@@ -913,7 +932,8 @@ async function scan() {
     if (!bl.length) { mask(px, PW, PH, bgL, m, isYL); clean(m, PW, PH); bl = blobs(m, PW, PH, 2, lab, stack).filter(okBlob); }
     let pick = null;
     if (bl.length) {
-      if (!recs.length) pick = bl.filter(b => Math.hypot(b.x - rest.x, b.y - rest.y) < 0.5 * PW).sort((a, c) => c.n - a.n)[0] || null;
+      // First sighting: a ball-sized blob, the nearest one to where the ball sat (not the biggest, which could be a shirt).
+      if (!recs.length) pick = bl.filter(b => b.n > 0.25 * rest.n && b.n < 3 * rest.n && Math.hypot(b.x - rest.x, b.y - rest.y) < Math.max(14 * rest.r, 0.12 * PW)).sort((a, c) => Math.hypot(a.x - rest.x, a.y - rest.y) - Math.hypot(c.x - rest.x, c.y - rest.y))[0] || null;
       else {
         const a = recs[recs.length - 1], z = recs[recs.length - 2] || rest;
         const k = recs.length > 1 ? (t - a.t) / Math.max(1e-9, a.t - z.t) : 1;
@@ -931,15 +951,70 @@ async function scan() {
       return true;
     }
   });
-  if (!recs.length) return { ok: false, rest, why: 'The ball left its spot but I never saw it in flight. Usually blur or the ball leaving the picture: add light or widen the shot.' };
-  if (recs.length < 2) return { ok: false, rest, recs, tape: [], why: 'I only saw the ball in one frame after impact. Widen the shot or check the frame rate setting.' };
-  return finish({ rest, recs, tape: tape.filter(q => q.t <= (tGo ?? 0) + 2 / fps), tRest: lastPresent.t, tGo, fps });
+  if (!recs.length) return { ok: false, rest, roiPoly, why: 'The ball left its spot but I never saw it in flight. Usually blur or the ball leaving the picture: add light or widen the shot.' };
+  if (recs.length < 2) return { ok: false, rest, roiPoly, recs, tape: [], why: 'I only saw the ball in one frame after impact. Widen the shot or check the frame rate setting.' };
+  return finish({ roiPoly, rest, recs, tape: tape.filter(q => q.t <= (tGo ?? 0) + 2 / fps), tRest: lastPresent.t, tGo, fps });
 }
 const avg = (a, key) => a.reduce((s, q) => s + q[key], 0) / a.length;
 
+// ---------- Where to look ----------
+function inPoly(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function hull(pts) {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+function grow(poly, m) {
+  const cx = poly.reduce((a, q) => a + q[0], 0) / poly.length, cy = poly.reduce((a, q) => a + q[1], 0) / poly.length;
+  return poly.map(([x, y]) => { const d = Math.hypot(x - cx, y - cy) || 1; return [x + (x - cx) / d * m, y + (y - cy) / d * m]; });
+}
+// The ball at rest must sit on the calibrated ground: inside the rectangle, or near the club line.
+function restArea() {
+  const { PW, PH } = clip;
+  if (cfg.view === 'ground' && cfg.calG) return grow(cfg.calG.map(p => [p[0] * PW, p[1] * PH]), 0.06 * PW);
+  if (cfg.view === 'side' && cfg.calS) { const [a, b] = cfg.calS.map(p => [p[0] * PW, p[1] * PH]); return grow(hull([a, b, [a[0], a[1] - 0.15 * PH], [b[0], b[1] - 0.15 * PH], [a[0], a[1] + 0.08 * PH], [b[0], b[1] + 0.08 * PH]]), 0.05 * PW); }
+  return null;
+}
+// Picture area the ball can fly through in its first 4 feet (all the frames the fit uses): up to 25° either side,
+// -5° to 48° launch.
+function flightArea(rest) {
+  const { PW, PH } = clip, cx = PW / 2, cy = PH / 2, m = 4 * rest.r;
+  const pts = [[rest.x, rest.y]];
+  if (cfg.view === 'ground') {
+    const P = poseNow();
+    if (!P || P.C[2] > 0) return null;
+    const P0 = Geo.onPlane(P, rest.x - cx, rest.y - cy, -cfg.ballD / 2000);
+    if (!P0) return null;
+    const D = Math.PI / 180;
+    for (const th of [-25, -12, 0, 12, 25]) for (const al of [-5, 15, 30, 48]) for (const d of [0.1, 0.4, 0.8, 1.3]) {
+      const X = [P0[0] + d * Math.cos(al * D) * Math.cos(th * D), P0[1] + d * Math.cos(al * D) * Math.sin(th * D), P0[2] - d * Math.sin(al * D)];
+      const c = Geo.toCam(P, X);
+      if (c[2] < 0.1) continue;
+      pts.push([Math.max(-PW, Math.min(2 * PW, P.f * c[0] / c[2] + cx)), Math.max(-PH, Math.min(2 * PH, P.f * c[1] / c[2] + cy))]);
+    }
+  } else {
+    if (!cfg.calS) return null;
+    const [a, b] = cfg.calS.map(p => [p[0] * PW, p[1] * PH]);
+    let ux = b[0] - a[0], uy = b[1] - a[1]; const L = Math.hypot(ux, uy); ux /= L; uy /= L;
+    let nx = uy, ny = -ux; if (ny > 0) { nx = -nx; ny = -ny; }
+    for (const ang of [-8, 20, 50]) { const t = ang * Math.PI / 180, dx = Math.cos(t) * ux + Math.sin(t) * nx, dy = Math.cos(t) * uy + Math.sin(t) * ny; pts.push([rest.x + dx * 2 * PW, rest.y + dy * 2 * PW]); }
+  }
+  return grow(hull(pts), m);
+}
+
 function finish(d) {
   const { PW, PH } = clip, cx = PW / 2, cy = PH / 2, Rb = cfg.ballD / 2000;
-  const out = { ok: true, rest: d.rest, recs: d.recs, tape: d.tape, notes: [], frames: d.recs.length };
+  const out = { ok: true, roiPoly: d.roiPoly, rest: d.rest, recs: d.recs, tape: d.tape, notes: [], frames: d.recs.length };
   const recs = d.recs.slice(0, 16);
   if (cfg.view === 'ground') {
     const P = poseNow();
