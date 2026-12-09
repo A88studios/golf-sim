@@ -148,6 +148,7 @@
         <div class="seg" id="ballCol">
           <button data-v="yellow">Yellow</button><button data-v="orange">Orange</button><button data-v="red">Red</button><button data-v="blue">Blue</button><button data-v="white">White</button><button data-v="pick">Tap the ball<small id="pickSw">pick from the video</small></button>
         </div>
+        <label class="chk"><input type="checkbox" id="follow"> Follow the tape marks if the mat moves (re-finds them before each shot)</label>
         <label class="chk"><input type="checkbox" id="showMask"> Highlight what it thinks is the ball (pink)</label>
         <p class="hint">Only the area inside the dashed outline is searched for the ball in flight, so pink outside it (your shirt, skin) is ignored. If the mat inside it lights up, pick a different ball colour or put a towel down.</p>
 
@@ -390,6 +391,8 @@ const cfg = {
   code: (new URLSearchParams(location.search).get('code') || store.get('code', '')).toUpperCase(),
   autoSend: store.get('autoSend', true),
   calG: store.get('calG', null),   // 4 corners, picture coords as fractions of width/height
+  calGOff: store.get('calGOff', null), // per corner: tapped point minus the tape mark's centre (fractions)
+  follow: store.get('follow', true),
   calS: store.get('calS', null),   // 2 points along the target line
 };
 const captureFps = () => cfg.fps || Math.max(15, Number(cfg.fpsOther) || 240);
@@ -428,6 +431,8 @@ seg('ballCol', () => cfg.ballCol, v => {
   if (clip && !busy && calOk()) analyse();
 });
 $('showMask').onchange = () => draw();
+$('follow').checked = cfg.follow;
+$('follow').onchange = () => { cfg.follow = $('follow').checked; store.set('follow', cfg.follow); };
 
 const num = (id, key) => { const el = $(id); el.value = cfg[key]; el.onchange = () => { const v = Number(el.value); if (Number.isFinite(v)) { cfg[key] = v; store.set(key, v); } }; };
 num('fpsOther', 'fpsOther'); num('rectL', 'rectL'); num('rectW', 'rectW'); num('ballD', 'ballD'); num('hfov', 'hfov');
@@ -694,7 +699,7 @@ $('bReset').onclick = () => {
   if (busy) return;
   sel = null;
   calib = null; $('calTip').hidden = true;
-  if (cfg.view === 'ground') { cfg.calG = null; store.set('calG', null); } else { cfg.calS = null; store.set('calS', null); }
+  if (cfg.view === 'ground') { cfg.calG = null; store.set('calG', null); cfg.calGOff = null; store.set('calGOff', null); } else { cfg.calS = null; store.set('calS', null); }
   result = null; $('result').hidden = true;
   draw();
   toast(clip ? 'Cleared. Tap Calibrate to mark the corners again.' : 'Cleared.');
@@ -773,7 +778,7 @@ function endDrag() {
     return;
   }
   // A saved corner was tapped or slid: keep it selected with the nudge buttons until Done.
-  if (d.moved) store.set(cfg.view === 'ground' ? 'calG' : 'calS', savedPts());
+  if (d.moved) { store.set(cfg.view === 'ground' ? 'calG' : 'calS', savedPts()); cfg.calGOff = null; store.set('calGOff', null); }
   selectCorner(d.i);
 }
 cv.addEventListener('pointerup', endDrag);
@@ -789,7 +794,7 @@ function selectCorner(i) {
     const [nx, ny] = b.dataset.n.split(',').map(Number), pts = savedPts();
     if (!pts || sel == null) return;
     pts[sel] = [clamp01(pts[sel][0] + nx / clip.PW), clamp01(pts[sel][1] + ny / clip.PH)];
-    store.set(cfg.view === 'ground' ? 'calG' : 'calS', pts);
+    store.set(cfg.view === 'ground' ? 'calG' : 'calS', pts); cfg.calGOff = null; store.set('calGOff', null); 
     draw();
   }));
   $('nDone').onclick = () => {
@@ -801,7 +806,7 @@ function selectCorner(i) {
 }
 function finishCal(pts) {
   if (cfg.view === 'ground') {
-    cfg.calG = pts; store.set('calG', cfg.calG);
+    cfg.calG = pts; store.set('calG', cfg.calG); cfg.calGOff = null; store.set('calGOff', null); 
     const P = poseNow();
     if (!P) { toast('Those corners don\'t make a rectangle. Try again.', 3500); cfg.calG = null; calib.pts = []; calPrompt(); draw(); return; }
     if (P.C[2] > 0) toast('The corners look tapped in the wrong order (the camera came out under the floor). Redo them in the order asked.', 5000);
@@ -819,13 +824,54 @@ function poseNow() {
   return Geo.pose(corners, cfg.rectL * 0.0254, cfg.rectW * 0.0254, fFallback, fFixed);
 }
 
+// ---------- Following the tape when the mat moves ----------
+// Before each analysis, look near each saved corner in the clip's first frame for its white tape mark and move the
+// corner with it. The first time after calibrating it just learns where each tap sits relative to its mark.
+async function snapCorners() {
+  if (cfg.view !== 'ground' || !cfg.follow || !cfg.calG || cfg.calG.length !== 4) return null;
+  const { PW, PH } = clip, img = await grab(0), d = img.data;
+  const R = Math.round(0.05 * PW), found = [];
+  for (let k = 0; k < 4; k++) {
+    const off = cfg.calGOff && cfg.calGOff[k];
+    const ex = (cfg.calG[k][0] - (off ? off[0] : 0)) * PW, ey = (cfg.calG[k][1] - (off ? off[1] : 0)) * PH;
+    const x0 = Math.max(0, Math.round(ex - R)), x1 = Math.min(PW - 1, Math.round(ex + R)), y0 = Math.max(0, Math.round(ey - R)), y1 = Math.min(PH - 1, Math.round(ey + R));
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (w < 3 || h < 3) { found.push(null); continue; }
+    const m = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const j = 4 * ((y0 + y) * PW + x0 + x), r = d[j], g = d[j + 1], b = d[j + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      if (mx > 165 && mx - mn < 0.2 * mx) m[y * w + x] = 1;
+    }
+    const bl = blobs(m, w, h, 4, new Int32Array(w * h), new Int32Array(w * h)).filter(b => b.n < 0.5 * w * h);
+    const best = bl.sort((a, c) => Math.hypot(a.x + x0 - ex, a.y + y0 - ey) - Math.hypot(c.x + x0 - ex, c.y + y0 - ey))[0];
+    found.push(best ? [(best.x + x0) / PW, (best.y + y0) / PH] : null);
+  }
+  if (!cfg.calGOff) {
+    // Just calibrated: remember each tap relative to its tape mark (0 offset where no mark was found).
+    cfg.calGOff = cfg.calG.map((p, k) => found[k] ? [p[0] - found[k][0], p[1] - found[k][1]] : [0, 0]);
+    store.set('calGOff', cfg.calGOff);
+    return null;
+  }
+  const shifts = found.map((f, k) => f ? [f[0] + cfg.calGOff[k][0] - cfg.calG[k][0], f[1] + cfg.calGOff[k][1] - cfg.calG[k][1]] : null);
+  const ok = shifts.filter(Boolean);
+  if (ok.length < 3) return { warn: 1, t: 'Couldn\'t find enough of the white tape marks to check whether the mat moved, so I used the corners as they were.' };
+  // All marks should move together (the mat slid), give or take a pixel or two; otherwise something got mistaken for tape.
+  const mx = ok.map(s => s[0]).sort((a, b) => a - b)[ok.length >> 1], my = ok.map(s => s[1]).sort((a, b) => a - b)[ok.length >> 1];
+  const spread = Math.max(...ok.map(s => Math.hypot((s[0] - mx) * PW, (s[1] - my) * PH)));
+  if (spread > 0.012 * PW) return { warn: 1, t: 'The tape marks didn\'t all move the same way, so I left the corners alone. If the mat moved, tap Calibrate again.' };
+  const px = Math.hypot(mx * PW, my * PH);
+  if (px < 1) return null;
+  cfg.calG = cfg.calG.map((p, k) => shifts[k] ? [p[0] + shifts[k][0], p[1] + shifts[k][1]] : [p[0] + mx, p[1] + my]);
+  store.set('calG', cfg.calG);
+  return { t: `The mat moved about ${Math.round(px * (clip.vw / PW))} pixels since last time; the corners followed the tape.` };
+}
 // ---------- Analysis ----------
 $('bGo').onclick = () => analyse();
 async function analyse() {
   if (!clip || busy) return;
   if (!calOk()) { toast('Calibrate first.'); return; }
   busy = true; result = null; $('result').hidden = true;
-  try { const r = await scan(); result = r; report(r); if (r.ok) await show(r.recs[0] ? r.recs[0].i : cur); else draw(); }
+  try { const snap = await snapCorners(); const r = await scan(); if (snap && r.notes) r.notes.unshift(snap); else if (snap && !r.ok) r.snapNote = snap; result = r; report(r); if (r.ok) await show(r.recs[0] ? r.recs[0].i : cur); else draw(); }
   catch (err) { console.error(err); toast('Something went wrong reading the clip: ' + (err.message || err), 5000); }
   setProg(null); busy = false;
 }
@@ -948,7 +994,17 @@ async function scan() {
       const ex = a.x + (a.x - z.x) * k, ey = a.y + (a.y - z.y) * k;
       const pk = bl.slice().sort((p, q) => Math.hypot(p.x - ex, p.y - ey) - Math.hypot(q.x - ex, q.y - ey))[0];
       const back = (pk.x - a.x) * (a.x - z.x) + (pk.y - a.y) * (a.y - z.y) < 0;
-      return Math.hypot(pk.x - ex, pk.y - ey) > Math.max(0.2 * PW, 3 * Math.hypot(a.x - z.x, a.y - z.y)) || back ? null : pk;
+      // Must be near where the ball should be next, about the size it just was, and still moving forward.
+      const step = Math.hypot(a.x - z.x, a.y - z.y), off = Math.hypot(pk.x - ex, pk.y - ey);
+      if (ex < -rest.r || ey < -rest.r || ex > PW + rest.r || ey > PH + rest.r) return null; // it has left the picture
+      const ref = Math.max(a.n, 0.6 * rest.n);
+      // Second sighting: the first one may be the ball half out of its spot, so its step says little about speed.
+      if (recs.length === 1) {
+        const far = c => Math.hypot(c.x - rest.x, c.y - rest.y);
+        const c2 = bl.filter(c => far(c) > far(a) + 0.5 * rest.r && Math.hypot(c.x - a.x, c.y - a.y) < 0.25 * PW && c.n > 0.25 * ref && c.n < 4 * ref).sort((p, q) => Math.hypot(p.x - a.x, p.y - a.y) - Math.hypot(q.x - a.x, q.y - a.y))[0];
+        return c2 || null;
+      }
+      return off > Math.max(3 * rest.r, 0.6 * step) || back || pk.n < 0.25 * ref || pk.n > 4 * ref ? null : pk;
     };
     // Strict colour test first, then the looser one, each only if the one before found nothing usable.
     let pick = choose(blobs(m, PW, PH, 2, lab, stack).filter(okBlob));
@@ -1082,7 +1138,23 @@ function finish(d) {
     const expR = P.f * Rb / Geo.toCam(P, P0)[2], ratio = d.rest.r / expR;
     if (ratio < 0.65 || ratio > 1.5) out.notes.push({ warn: 1, t: `The ball looks ${ratio < 1 ? 'smaller' : 'bigger'} than the calibration expects (${Math.round(ratio * 100)}%). Check the rectangle size and that the corners were tapped accurately.` });
     const obs = recs.map(q => ({ x: q.x - cx, y: q.y - cy, t: q.t }));
-    const fit = fitFlight(P, P0, obs, d.tRest, recs[0].t);
+    let fit = fitFlight(P, P0, obs, d.tRest, recs[0].t);
+    // Drop stray sightings (the last few frames often catch something else near the edge) and fit again.
+    const resid = q => {
+      const D = Math.PI / 180, s = Math.max(0, q.t - fit.tau), th = fit.dir * D, al = fit.launch * D;
+      const X = [P0[0] + fit.speed * s * Math.cos(al) * Math.cos(th), P0[1] + fit.speed * s * Math.cos(al) * Math.sin(th), P0[2] - fit.speed * s * Math.sin(al) + 4.905 * s * s];
+      const c = Geo.toCam(P, X);
+      return Math.hypot(P.f * c[0] / c[2] - q.x, P.f * c[1] / c[2] - q.y);
+    };
+    const res = obs.map(resid), med = res.slice().sort((a, b) => a - b)[res.length >> 1];
+    const keep = obs.map((q, i) => res[i] <= Math.max(3, 3 * med));
+    if (keep.filter(Boolean).length >= 3 && keep.includes(false)) {
+      const dropped = keep.filter(k => !k).length;
+      const obs2 = obs.filter((q, i) => keep[i]), recs2 = recs.filter((q, i) => keep[i]);
+      fit = fitFlight(P, P0, obs2, d.tRest, recs2[0].t);
+      out.recs = recs2; out.frames = recs2.length;
+      out.notes.push({ t: `Ignored ${dropped} stray sighting${dropped > 1 ? 's' : ''} that didn't line up with the ball's flight.` });
+    }
     const sign = cfg.hand === 'L' ? -1 : 1;
     out.speed = fit.speed; out.launch = fit.launch; out.dir = sign * fit.dir; out.rms = fit.rms; out.tau = fit.tau;
     if (fit.rms > 3 * Math.max(1, d.rest.r / 2)) out.notes.push({ warn: 1, t: `The flight didn't fit a straight line well (off by ${fit.rms.toFixed(1)} px). The ball may have been mixed up with something else yellow.` });
@@ -1151,7 +1223,7 @@ function report(r) {
     $('sSpin').hidden = true; $('sSide').hidden = true;
     ['rSpeed', 'rLaunch', 'rDir', 'rFrames'].forEach(id => ($(id).textContent = '–'));
     $('rDirU').textContent = ''; $('sClub').hidden = true; $('sPath').hidden = true;
-    add(r.why, 1); $('bSend').disabled = true;
+    add(r.why, 1); if (r.snapNote) add(r.snapNote.t, r.snapNote.warn); $('bSend').disabled = true;
     return;
   }
   $('rSpeed').textContent = (r.speed * MPH).toFixed(1);
