@@ -31,7 +31,8 @@
   .scrub input { flex: 1; accent-color: var(--accent); }
   .scrub button { width: 44px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); }
   #fLbl { font-size: 13px; color: var(--muted); min-width: 92px; text-align: right; font-variant-numeric: tabular-nums; }
-  .actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+  @media (max-width: 560px) { .actions { grid-template-columns: 1fr 1fr; } }
   .btn { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 50px; padding: 8px 10px; border-radius: 14px; border: 2px solid var(--line); background: var(--panel2); font-weight: 700; cursor: pointer; }
   .btn.acc { background: var(--accent); color: #1b1600; border-color: var(--accent); }
   .btn:disabled { opacity: .45; cursor: default; }
@@ -91,6 +92,7 @@
         <div class="actions">
           <label class="btn" for="file">Load clip</label>
           <button class="btn" id="bCal" disabled>Calibrate</button>
+          <button class="btn" id="bReset">Reset</button>
           <button class="btn acc" id="bGo" disabled>Analyse</button>
         </div>
         <input type="file" id="file" accept="video/*" hidden>
@@ -596,7 +598,16 @@ function calPrompt() {
   $('cUndo').onclick = () => { calib.pts.pop(); calPrompt(); draw(); };
   $('cCancel').onclick = () => { calib = null; $('calTip').hidden = true; draw(); };
 }
-$('bCal').onclick = () => { if (!clip || busy) return; calib = { pts: [] }; calPrompt(); draw(); };
+$('bCal').onclick = () => { if (!clip || busy) return; result = null; $('result').hidden = true; calib = { pts: [] }; calPrompt(); draw(); };
+// Clears the corners (and the last result) so calibration starts from scratch.
+$('bReset').onclick = () => {
+  if (busy) return;
+  calib = null; $('calTip').hidden = true;
+  if (cfg.view === 'ground') { cfg.calG = null; store.set('calG', null); } else { cfg.calS = null; store.set('calS', null); }
+  result = null; $('result').hidden = true;
+  draw();
+  toast(clip ? 'Cleared. Tap Calibrate to mark the corners again.' : 'Cleared.');
+};
 cv.addEventListener('pointerdown', e => {
   if (!calib) return;
   const r = stageRect();
@@ -611,7 +622,7 @@ cv.addEventListener('pointerdown', e => {
     else toast(`Calibrated. Camera about ${(-P.C[2] * 39.37).toFixed(0)} in off the ground.`, 3500);
   } else { cfg.calS = calib.pts; store.set('calS', cfg.calS); toast('Calibrated. The arrow points at the target.'); }
   calib = null; $('calTip').hidden = true; draw();
-  if (!busy && clip && !result) analyse();
+  if (!busy && clip) analyse();
 });
 function poseNow() {
   if (!clip || !cfg.calG) return null;
