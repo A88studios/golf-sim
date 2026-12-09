@@ -499,14 +499,17 @@ function measureFps() {
       const d = [];
       for (let i = 1; i < ts.length; i++) { const x = ts[i] - ts[i - 1]; if (x > 1e-4) d.push(x); }
       d.sort((a, b) => a - b);
-      const med = d.length ? d[d.length >> 1] : 1 / 30;
-      res(Math.max(10, Math.min(1000, 1 / med)));
+      const med = d.length ? d[Math.floor(d.length / 4)] : 1 / 30;
+      const f = 1 / med, std = [24, 25, 30, 48, 50, 60, 90, 100, 120, 240, 480, 960].find(v => Math.abs(f - v) / v < 0.08);
+      res(Math.max(10, Math.min(1000, std || f)));
     };
-    const cb = (now, meta) => { ts.push(meta.mediaTime); if (ts.length < 24 && !done) vid.requestVideoFrameCallback(cb); else finish(); };
+    const cb = (now, meta) => { ts.push(meta.mediaTime); if (ts.length < 16 && !done) vid.requestVideoFrameCallback(cb); else finish(); };
     vid.requestVideoFrameCallback(cb);
-    vid.playbackRate = 1;
+    // Played slowly: a screen only shows ~60 frames a second, so a real-time 240 fps file (what an iPhone often saves)
+    // played at normal speed would skip frames and look like 60 fps.
+    vid.playbackRate = 0.2;
     vid.play().catch(finish);
-    setTimeout(finish, 1800);
+    setTimeout(finish, 2500);
   });
 }
 $('file').onchange = async e => {
@@ -1001,6 +1004,7 @@ function finish(d) {
   const mph = out.speed * MPH;
   if (mph > 230) out.notes.push({ warn: 1, t: 'That\'s faster than any golf shot. Check "How it was filmed": the frame rate may be set too high.' });
   else if (mph < 8) out.notes.push({ warn: 1, t: 'That\'s very slow. If it was a full swing, check "How it was filmed": the frame rate may be set too low, or the ball left during normal-speed footage.' });
+  out.notes.push({ t: `Video file: ${Math.round(clip.fileFps)} frames a second, read as ${captureFps()} fps footage.` });
   if (out.frames < 3) out.notes.push({ t: 'Only two frames of the ball, so treat the numbers as rough.' });
   return out;
 }
