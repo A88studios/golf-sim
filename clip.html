@@ -141,6 +141,13 @@
             <div><input type="number" id="rectW" min="4" max="200" step="0.5"><p class="hint">Width across it (in)</p></div>
           </div>
         </div>
+        <span class="lbl">Ball colour</span>
+        <div class="seg" id="ballCol">
+          <button data-v="yellow">Yellow</button><button data-v="orange">Orange</button><button data-v="white">White</button><button data-v="pick">Tap the ball<small id="pickSw">pick from the video</small></button>
+        </div>
+        <label class="chk"><input type="checkbox" id="showMask"> Highlight what it thinks is the ball (pink)</label>
+        <p class="hint">If the mat or something else lights up pink too, pick a different ball colour or put a towel down.</p>
+
         <span class="lbl">Golfer</span>
         <div class="seg" id="hand"><button data-v="R">Right-handed</button><button data-v="L">Left-handed</button></div>
 
@@ -178,13 +185,37 @@
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 // ---------- Colour tests and blob finding (same as cam.html) ----------
-const isY = (r, g, b) => r > 95 && g > 85 && b < 0.68 * Math.min(r, g) && (r + g) * 0.5 - b > 45 && Math.abs(r - g) < 0.5 * Math.max(r, g);
-const isYL = (r, g, b) => r > 80 && g > 70 && (r + g) * 0.5 - b > 25 && b < 0.8 * Math.min(r, g) && r > 0.8 * g;
+// Ball colour test by hue / saturation / brightness, so any colour of ball works and a
+// yellowish-green mat isn't mistaken for a yellow ball. spec: {h (deg), hw, s, v} or {white: true}.
+function colourTest(spec, loose) {
+  if (spec.white) {
+    const sMax = loose ? 0.26 : 0.16, vMin = loose ? 0.68 : 0.8;
+    return (r, g, b) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b); return mx > vMin * 255 && mx - mn < sMax * mx; };
+  }
+  const hw = spec.hw + (loose ? 7 : 0), sMin = spec.s * (loose ? 0.72 : 1), vMin = spec.v * 255 * (loose ? 0.78 : 1), h0 = spec.h;
+  return (r, g, b) => {
+    const mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b), d = mx - mn;
+    if (mx < vMin || d < sMin * mx || d === 0) return false;
+    let h = mx === r ? 60 * (g - b) / d : mx === g ? 120 + 60 * (b - r) / d : 240 + 60 * (r - g) / d;
+    if (h < 0) h += 360;
+    let dh = Math.abs(h - h0); if (dh > 180) dh = 360 - dh;
+    return dh <= hw;
+  };
+}
+const BALL_PRESETS = { yellow: { h: 54, hw: 13, s: 0.45, v: 0.38 }, orange: { h: 24, hw: 13, s: 0.5, v: 0.35 }, white: { white: true } };
+let isY = colourTest(BALL_PRESETS.yellow, false), isYL = colourTest(BALL_PRESETS.yellow, true);
 const isP = (r, g, b) => r > 140 && b > 80 && g < 0.62 * Math.min(r, b) && r > g + 70;
 function mask(px, w, h, bg, out, test) {
   let n = 0;
   for (let i = 0, j = 0, N = w * h; i < N; i++, j += 4) { const y = (!bg || !bg[i]) && test(px[j], px[j + 1], px[j + 2]) ? 1 : 0; out[i] = y; n += y; }
   return n;
+}
+// Drops speckle: a pixel stays only if at least two of its four neighbours also passed.
+let cleanTmp = null;
+function clean(m, w, h) {
+  if (!cleanTmp || cleanTmp.length !== m.length) cleanTmp = new Uint8Array(m.length);
+  const t = cleanTmp; t.set(m);
+  for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) if (t[i] && t[i - 1] + t[i + 1] + t[i - w] + t[i + w] < 2) m[i] = 0;
 }
 function blobs(m, w, h, minN, lab, stack) {
   lab.fill(0);
@@ -374,6 +405,27 @@ $('fpsOtherBox').hidden = cfg.fps !== 0;
 seg('view', () => cfg.view, v => { cfg.view = v; store.set('view', v); $('rectBox').hidden = v !== 'ground'; draw(); });
 $('rectBox').hidden = cfg.view !== 'ground';
 seg('hand', () => cfg.hand, v => { cfg.hand = v; store.set('hand', v); });
+cfg.ballCol = store.get('ballCol', 'yellow'); cfg.ballPick = store.get('ballPick', null);
+let picking = false;
+function applyBall() {
+  const spec = cfg.ballCol === 'pick' && cfg.ballPick ? cfg.ballPick : BALL_PRESETS[cfg.ballCol] || BALL_PRESETS.yellow;
+  isY = colourTest(spec, false); isYL = colourTest(spec, true);
+  if (cfg.ballPick) $('pickSw').innerHTML = `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:hsl(${cfg.ballPick.h},80%,55%);vertical-align:-1px"></span> picked`;
+  maskCache = null;
+}
+seg('ballCol', () => cfg.ballCol, v => {
+  if (v === 'pick') {
+    if (!clip) { toast('Load a clip first, then tap the ball in the picture.'); return; }
+    picking = true; calib = null; $('calTip').hidden = false;
+    $('calTip').innerHTML = 'Tap the <b>ball</b> in the picture (go to a frame where it\'s sitting still).<div class="row"><button class="btn small" id="pCancel">Cancel</button></div>';
+    $('pCancel').onclick = () => { picking = false; $('calTip').hidden = true; };
+    return;
+  }
+  cfg.ballCol = v; store.set('ballCol', v); applyBall(); draw();
+  if (clip && !busy && calOk()) analyse();
+});
+$('showMask').onchange = () => draw();
+
 const num = (id, key) => { const el = $(id); el.value = cfg[key]; el.onchange = () => { const v = Number(el.value); if (Number.isFinite(v)) { cfg[key] = v; store.set(key, v); } }; };
 num('fpsOther', 'fpsOther'); num('rectL', 'rectL'); num('rectW', 'rectW'); num('ballD', 'ballD'); num('hfov', 'hfov');
 $('code').value = cfg.code;
@@ -525,6 +577,7 @@ function stageRect() {
 }
 // Picture fraction (0..1) → canvas pixels.
 const toScr = (r, p) => [p[0] * r.w, p[1] * r.h];
+let maskCanvas = null, maskCache = null;
 function draw() {
   const r = stageRect(), dpr = Math.min(2, devicePixelRatio || 1);
   if (cv.width !== Math.round(r.w * dpr)) { cv.width = Math.round(r.w * dpr); cv.height = Math.round(r.h * dpr); }
@@ -532,6 +585,16 @@ function draw() {
   cg.clearRect(0, 0, r.w, r.h);
   if (!clip) return;
   cg.drawImage(vid, 0, 0, r.w, r.h);
+  if ($('showMask').checked) {
+    // Paint every pixel that passes the ball-colour test pink.
+    pg.drawImage(vid, 0, 0, clip.PW, clip.PH);
+    const img = pg.getImageData(0, 0, clip.PW, clip.PH), d = img.data;
+    for (let i = 0; i < d.length; i += 4) { if (isY(d[i], d[i + 1], d[i + 2])) { d[i] = 255; d[i + 1] = 0; d[i + 2] = 200; d[i + 3] = 255; } else d[i + 3] = 0; }
+    if (!maskCanvas) maskCanvas = document.createElement('canvas');
+    maskCanvas.width = clip.PW; maskCanvas.height = clip.PH;
+    maskCanvas.getContext('2d').putImageData(img, 0, 0);
+    cg.drawImage(maskCanvas, 0, 0, r.w, r.h);
+  }
   const ov = calib ? calib.pts : cfg.view === 'ground' ? cfg.calG : cfg.calS;
   // Calibration marks.
   if (ov && ov.length) {
@@ -623,6 +686,36 @@ $('bReset').onclick = () => {
 };
 // Tap to place a corner; press and slide to nudge it (a magnifier shows what's under your finger).
 // Saved corners can be dragged too, and the clip is re-analysed when you let go.
+// Reads the ball's colour from a small patch where it was tapped.
+function pickBall(p) {
+  pg.drawImage(vid, 0, 0, clip.PW, clip.PH);
+  const cx = Math.round(p[0] * clip.PW), cy = Math.round(p[1] * clip.PH), R = 3;
+  const d = pg.getImageData(Math.max(0, cx - R), Math.max(0, cy - R), 2 * R + 1, 2 * R + 1).data;
+  const hs = [], ss = [], vs = [];
+  let white = 0, n = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], g = d[i + 1], b = d[i + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b), dd = mx - mn;
+    n++;
+    if (mx > 150 && dd < 0.18 * mx) { white++; continue; }
+    if (dd === 0) continue;
+    let h = mx === r ? 60 * (g - b) / dd : mx === g ? 120 + 60 * (b - r) / dd : 240 + 60 * (r - g) / dd;
+    if (h < 0) h += 360;
+    hs.push(h); ss.push(dd / mx); vs.push(mx / 255);
+  }
+  picking = false; $('calTip').hidden = true;
+  const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
+  if (white > n / 2) { cfg.ballCol = 'white'; store.set('ballCol', 'white'); toast('That looks white, so I\'ve set the ball to White.'); }
+  else if (hs.length < 5 || med(ss) < 0.25) { toast('That spot doesn\'t have a clear colour. Zoom in on a frame where the ball is still and tap its middle.', 4000); return; }
+  else {
+    cfg.ballPick = { h: med(hs), hw: 13, s: Math.max(0.22, 0.6 * med(ss)), v: Math.max(0.2, 0.55 * med(vs)) };
+    cfg.ballCol = 'pick'; store.set('ballPick', cfg.ballPick); store.set('ballCol', 'pick');
+    toast('Got the ball colour.');
+  }
+  document.querySelectorAll('#ballCol button').forEach(b => b.classList.toggle('on', b.dataset.v === cfg.ballCol));
+  $('showMask').checked = true;
+  applyBall(); draw();
+  if (!busy && calOk()) analyse();
+}
 let drag = null;
 const NEED = () => cfg.view === 'ground' ? 4 : 2;
 const savedPts = () => cfg.view === 'ground' ? cfg.calG : cfg.calS;
@@ -630,6 +723,7 @@ function evPt(e) { const r = stageRect(); return [Math.min(1, Math.max(0, (e.cli
 cv.addEventListener('pointerdown', e => {
   if (!clip || busy) return;
   const p = evPt(e), r = stageRect();
+  if (picking) { pickBall(p); return; }
   const list = calib ? calib.pts : savedPts();
   let best = -1, bd = 30;
   (list || []).forEach((q, i) => { const d = Math.hypot((q[0] - p[0]) * r.w, (q[1] - p[1]) * r.h); if (d < bd) { bd = d; best = i; } });
@@ -689,7 +783,7 @@ async function analyse() {
 }
 async function scan() {
   const { PW, PH, n } = clip, N = PW * PH;
-  const m = new Uint8Array(N), lab = new Int32Array(N), stack = new Int32Array(N), freq = new Uint16Array(N);
+  const m = new Uint8Array(N), lab = new Int32Array(N), stack = new Int32Array(N), freq = new Uint16Array(N), freqS = new Uint16Array(N);
   // 1. A quick pass through the clip to find the ball at rest and roughly when it leaves.
   const step = Math.max(1, Math.round(clip.fileFps / 20));
   const samples = [];
@@ -697,8 +791,11 @@ async function scan() {
   await walk(0, n - 1, 1, (img, i) => {
     if (i - lastI < step) return;
     lastI = i;
-    mask(img.data, PW, PH, null, m, isY);
+    // Scenery is judged with the looser in-flight test, so a ball-coloured-ish mat is screened out later too.
+    mask(img.data, PW, PH, null, m, isYL);
     for (let p = 0; p < N; p++) freq[p] += m[p];
+    mask(img.data, PW, PH, null, m, isY); clean(m, PW, PH);
+    for (let p = 0; p < N; p++) freqS[p] += m[p];
     const bl = blobs(m, PW, PH, 4, lab, stack).sort((a, b) => b.n - a.n).slice(0, 10);
     samples.push({ i, bl });
     setProg(0.5 * i / n, 'Looking for the ball…');
@@ -717,9 +814,17 @@ async function scan() {
   const near = [];
   for (const s of samples) { const q = s.bl.find(q => Math.hypot(q.x - rest.x, q.y - rest.y) < 0.5 * rest.r && q.n > 0.6 * rest.n && q.n < 1.6 * rest.n); if (q) near.push(q); }
   rest = { x: avg(near, 'x'), y: avg(near, 'y'), n: avg(near, 'n'), r: Math.max(2, avg(near.map(q => ({ v: (q.bw + Math.min(q.bw, q.bh)) / 4 })), 'v')) };
-  // Yellow that hardly ever moves (tape, a sign) is scenery.
-  const bg = new Uint8Array(N), keep = Math.ceil(samples.length * 0.6), rr = (2.5 * rest.r) ** 2;
-  for (let p = 0; p < N; p++) if (freq[p] >= keep) { const x = p % PW, y = (p / PW) | 0; if ((x - rest.x) ** 2 + (y - rest.y) ** 2 > rr) bg[p] = 1; }
+  // Ball-coloured pixels that light up in a quarter or more of the clip (tape, a sign, a yellowish mat) are scenery.
+  const bg = new Uint8Array(N), keep = Math.max(2, Math.ceil(samples.length * 0.25)), rr = (2.5 * rest.r) ** 2;
+  // Two scenery maps: one for the strict colour test, one for the loose test (a yellowish mat only trips the loose one,
+  // and blanking it out for the strict test would hide the ball as it flies over the mat).
+  const bgL = new Uint8Array(N);
+  for (let p = 0; p < N; p++) {
+    const x = p % PW, y = (p / PW) | 0;
+    if ((x - rest.x) ** 2 + (y - rest.y) ** 2 <= rr) continue;
+    if (freqS[p] >= keep) bg[p] = 1;
+    if (freq[p] >= keep) bgL[p] = 1;
+  }
   const present = s => s.bl.some(q => Math.hypot(q.x - rest.x, q.y - rest.y) < 0.8 * rest.r && q.n > 0.4 * rest.n);
   let k0 = -1;
   for (let k = 0; k < samples.length; k++) {
@@ -753,7 +858,7 @@ async function scan() {
       if (tb) tape.push({ x: tb.x, y: tb.y, n: tb.n, t, i });
     }
     if (state === 'done') return true;
-    mask(px, PW, PH, bg, m, state === 'rest' ? isY : isYL);
+    mask(px, PW, PH, bg, m, isY); clean(m, PW, PH);
     if (state === 'rest') {
       let c = 0;
       const xa = Math.max(0, Math.floor(rest.x - rd)), xb = Math.min(PW - 1, Math.ceil(rest.x + rd)), ya = Math.max(0, Math.floor(rest.y - rd)), yb = Math.min(PH - 1, Math.ceil(rest.y + rd));
@@ -761,10 +866,12 @@ async function scan() {
       if (c >= 0.5 * rest.n) { lastPresent = { i, t }; return; }
       if (i < iA || !lastPresent) return;
       state = 'flight'; tGo = t; miss = 0;
-      mask(px, PW, PH, bg, m, isYL);
     }
-    // Flight.
-    const bl = blobs(m, PW, PH, 2, lab, stack).filter(b => b.n >= 3 && b.n < 12 * rest.n && b.x - b.bw / 2 > 1.5 && b.y - b.bh / 2 > 1.5 && b.x + b.bw / 2 < PW - 1.5 && b.y + b.bh / 2 < PH - 1.5 && Math.hypot(b.x - rest.x, b.y - rest.y) > 0.6 * rest.r);
+    // Flight: the strict colour test first (fewer false hits on a mat); the looser one only if that finds nothing,
+    // since a fast ball blurs and its colour washes out.
+    const okBlob = b => b.n >= Math.max(3, 0.1 * rest.n) && b.n < 12 * rest.n && b.x - b.bw / 2 > 1.5 && b.y - b.bh / 2 > 1.5 && b.x + b.bw / 2 < PW - 1.5 && b.y + b.bh / 2 < PH - 1.5 && Math.hypot(b.x - rest.x, b.y - rest.y) > 0.6 * rest.r;
+    let bl = blobs(m, PW, PH, 2, lab, stack).filter(okBlob);
+    if (!bl.length) { mask(px, PW, PH, bgL, m, isYL); clean(m, PW, PH); bl = blobs(m, PW, PH, 2, lab, stack).filter(okBlob); }
     let pick = null;
     if (bl.length) {
       if (!recs.length) pick = bl.filter(b => Math.hypot(b.x - rest.x, b.y - rest.y) < 0.5 * PW).sort((a, c) => c.n - a.n)[0] || null;
@@ -930,6 +1037,7 @@ $('bLink').onclick = () => {
   if (cfg.code.length !== 4) { toast('The TV code is 4 letters, shown on the TV\'s start screen.'); return; }
   connect();
 };
+applyBall();
 connect();
 draw();
 // For testing.
