@@ -108,6 +108,8 @@
           <div class="stat"><small>Start direction</small><b id="rDir">–</b><span id="rDirU"></span></div>
           <div class="stat"><small>Frames of ball</small><b id="rFrames">–</b></div>
           <div class="stat club" id="sClub" hidden><small>Club speed (pink tape)</small><b id="rClub">–</b><span>mph</span></div>
+          <div class="stat" id="sSpin" hidden><small>Backspin (estimate)</small><b id="rSpin">–</b><span>rpm</span></div>
+          <div class="stat" id="sSide" hidden><small>Side spin (estimate)</small><b id="rSide">–</b><span id="rSideU"></span></div>
           <div class="stat club" id="sPath" hidden><small id="rPathL">Club path</small><b id="rPath">–</b><span id="rPathU"></span></div>
         </div>
         <ul id="notes"></ul>
@@ -203,7 +205,7 @@ function colourTest(spec, loose) {
     return dh <= hw;
   };
 }
-const BALL_PRESETS = { yellow: { h: 54, hw: 13, s: 0.45, v: 0.38 }, orange: { h: 24, hw: 13, s: 0.5, v: 0.35 }, red: { h: 357, hw: 10, hwL: 4, s: 0.55, v: 0.3 }, blue: { h: 215, hw: 20, s: 0.4, v: 0.25 }, white: { white: true } };
+const BALL_PRESETS = { yellow: { h: 54, hw: 13, s: 0.45, v: 0.38 }, orange: { h: 24, hw: 13, s: 0.5, v: 0.35 }, red: { h: 357, hw: 10, hwL: 8, s: 0.55, v: 0.3 }, blue: { h: 215, hw: 20, s: 0.4, v: 0.25 }, white: { white: true } };
 let isY = colourTest(BALL_PRESETS.yellow, false), isYL = colourTest(BALL_PRESETS.yellow, true);
 const isP = (r, g, b) => r > 140 && b > 80 && g < 0.62 * Math.min(r, b) && r > g + 70;
 function mask(px, w, h, bg, out, test) {
@@ -874,13 +876,14 @@ async function scan() {
   }
   // Only look for the ball where it can actually fly: the ground in front of it and the air above that.
   // Everything else (the golfer, shirt, skin, background) is ignored whatever its colour.
-  const roiPoly = flightArea(rest);
+  const roiPoly = flightArea(rest), roi = new Uint8Array(N);
+  if (!roiPoly) roi.fill(1);
   if (roiPoly) {
     const xs = roiPoly.map(q => q[0]), ys = roiPoly.map(q => q[1]);
     const bx0 = Math.max(0, Math.floor(Math.min(...xs))), bx1 = Math.min(PW - 1, Math.ceil(Math.max(...xs))), by0 = Math.max(0, Math.floor(Math.min(...ys))), by1 = Math.min(PH - 1, Math.ceil(Math.max(...ys)));
     for (let p = 0; p < N; p++) {
       const x = p % PW, y = (p / PW) | 0;
-      if (x < bx0 || x > bx1 || y < by0 || y > by1 || !inPoly(x, y, roiPoly)) { bg[p] = 1; bgL[p] = 1; }
+      if (x < bx0 || x > bx1 || y < by0 || y > by1 || !inPoly(x, y, roiPoly)) { bg[p] = 1; bgL[p] = 1; } else roi[p] = 1;
     }
   }
   const present = s => s.bl.some(q => Math.hypot(q.x - rest.x, q.y - rest.y) < 0.8 * rest.r && q.n > 0.4 * rest.n);
@@ -895,7 +898,8 @@ async function scan() {
   const iA = samples[k0].i, iB = samples[k0 + 1].i;
   const iStart = Math.max(0, iA - 30), iEnd = Math.min(n - 1, iB + 160);
   const fps = captureFps();
-  let state = 'rest', lastPresent = null, tGo = null;
+  let state = 'rest', lastPresent = null, tGo = null, ballRGB = null, ref = null;
+  const refQ = [];
   const recs = [], tape = [];
   let miss = 0;
   const rd = 1.6 * rest.r;
@@ -920,29 +924,38 @@ async function scan() {
     if (state === 'rest') {
       let c = 0;
       const xa = Math.max(0, Math.floor(rest.x - rd)), xb = Math.min(PW - 1, Math.ceil(rest.x + rd)), ya = Math.max(0, Math.floor(rest.y - rd)), yb = Math.min(PH - 1, Math.ceil(rest.y + rd));
-      for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) if (m[y * PW + x] && (x - rest.x) ** 2 + (y - rest.y) ** 2 <= rd * rd) c++;
-      if (c >= 0.5 * rest.n) { lastPresent = { i, t }; return; }
+      let sr = 0, sg = 0, sb = 0;
+      for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) { const q = y * PW + x; if (m[q] && (x - rest.x) ** 2 + (y - rest.y) ** 2 <= rd * rd) { c++; sr += px[4 * q]; sg += px[4 * q + 1]; sb += px[4 * q + 2]; } }
+      if (c >= 0.5 * rest.n) {
+        lastPresent = { i, t };
+        ballRGB = [sr / c, sg / c, sb / c];
+        // Recent frames with the ball still sitting there: the oldest is the "empty" picture that blur is compared against.
+        refQ.push(new Uint8ClampedArray(px)); if (refQ.length > 6) refQ.shift();
+        return;
+      }
       if (i < iA || !lastPresent) return;
-      state = 'flight'; tGo = t; miss = 0;
+      state = 'flight'; tGo = t; miss = 0; ref = refQ[0] || null;
     }
     // Flight: the strict colour test first (fewer false hits on a mat); the looser one only if that finds nothing,
     // since a fast ball blurs and its colour washes out.
     const okBlob = b => b.n >= Math.max(3, 0.1 * rest.n) && b.n < 12 * rest.n && b.x - b.bw / 2 > 1.5 && b.y - b.bh / 2 > 1.5 && b.x + b.bw / 2 < PW - 1.5 && b.y + b.bh / 2 < PH - 1.5 && Math.hypot(b.x - rest.x, b.y - rest.y) > 0.6 * rest.r;
-    let bl = blobs(m, PW, PH, 2, lab, stack).filter(okBlob);
-    if (!bl.length) { mask(px, PW, PH, bgL, m, isYL); clean(m, PW, PH); bl = blobs(m, PW, PH, 2, lab, stack).filter(okBlob); }
-    let pick = null;
-    if (bl.length) {
+    const choose = bl => {
+      if (!bl.length) return null;
       // First sighting: a ball-sized blob, the nearest one to where the ball sat (not the biggest, which could be a shirt).
-      if (!recs.length) pick = bl.filter(b => b.n > 0.25 * rest.n && b.n < 3 * rest.n && Math.hypot(b.x - rest.x, b.y - rest.y) < Math.max(14 * rest.r, 0.12 * PW)).sort((a, c) => Math.hypot(a.x - rest.x, a.y - rest.y) - Math.hypot(c.x - rest.x, c.y - rest.y))[0] || null;
-      else {
-        const a = recs[recs.length - 1], z = recs[recs.length - 2] || rest;
-        const k = recs.length > 1 ? (t - a.t) / Math.max(1e-9, a.t - z.t) : 1;
-        const ex = a.x + (a.x - z.x) * k, ey = a.y + (a.y - z.y) * k;
-        pick = bl.sort((p, q) => Math.hypot(p.x - ex, p.y - ey) - Math.hypot(q.x - ex, q.y - ey))[0];
-        const back = (pick.x - a.x) * (a.x - z.x) + (pick.y - a.y) * (a.y - z.y) < 0;
-        if (Math.hypot(pick.x - ex, pick.y - ey) > Math.max(0.2 * PW, 3 * Math.hypot(a.x - z.x, a.y - z.y)) || back) pick = null;
-      }
-    }
+      if (!recs.length) return bl.filter(b => b.n > 0.12 * rest.n && b.n < 6 * rest.n && Math.hypot(b.x - rest.x, b.y - rest.y) < Math.max(30 * rest.r, 0.25 * PW)).sort((a, c) => Math.hypot(a.x - rest.x, a.y - rest.y) - Math.hypot(c.x - rest.x, c.y - rest.y))[0] || null;
+      const a = recs[recs.length - 1], z = recs[recs.length - 2] || rest;
+      const k = recs.length > 1 ? (t - a.t) / Math.max(1e-9, a.t - z.t) : 1;
+      const ex = a.x + (a.x - z.x) * k, ey = a.y + (a.y - z.y) * k;
+      const pk = bl.slice().sort((p, q) => Math.hypot(p.x - ex, p.y - ey) - Math.hypot(q.x - ex, q.y - ey))[0];
+      const back = (pk.x - a.x) * (a.x - z.x) + (pk.y - a.y) * (a.y - z.y) < 0;
+      return Math.hypot(pk.x - ex, pk.y - ey) > Math.max(0.2 * PW, 3 * Math.hypot(a.x - z.x, a.y - z.y)) || back ? null : pk;
+    };
+    // Strict colour test first, then the looser one, each only if the one before found nothing usable.
+    let pick = choose(blobs(m, PW, PH, 2, lab, stack).filter(okBlob));
+    if (!pick) { mask(px, PW, PH, bgL, m, isYL); clean(m, PW, PH); pick = choose(blobs(m, PW, PH, 2, lab, stack).filter(okBlob)); }
+    // Last resort for a motion-blurred ball, whose colour is smeared into the mat: pixels that changed since the
+    // ball was sitting still, in the direction of the ball's colour (a 25-140% blend of ball over background).
+    if (!pick && ref && ballRGB) { blendMask(px, ref, ballRGB, roi, m); clean(m, PW, PH); pick = choose(blobs(m, PW, PH, 2, lab, stack).filter(okBlob)); }
     if (pick) { recs.push({ x: pick.x, y: pick.y, n: pick.n, bw: pick.bw, bh: pick.bh, t, i }); miss = 0; }
     else miss++;
     if ((recs.length && miss >= 3) || recs.length >= 24 || (!recs.length && miss >= 8)) {
@@ -951,12 +964,56 @@ async function scan() {
       return true;
     }
   });
-  if (!recs.length) return { ok: false, rest, roiPoly, why: 'The ball left its spot but I never saw it in flight. Usually blur or the ball leaving the picture: add light or widen the shot.' };
+  if (!recs.length) return { ok: false, rest, roiPoly, why: 'The ball left its spot but I never saw it in flight. Tick "Highlight what it thinks is the ball" and step through the frames just after impact: if the flying ball isn\'t pink, it\'s blurred or too dark (add light, or use Tap the ball on it); if it\'s pink but outside the dashed outline, redo the corners.' };
   if (recs.length < 2) return { ok: false, rest, roiPoly, recs, tape: [], why: 'I only saw the ball in one frame after impact. Widen the shot or check the frame rate setting.' };
   return finish({ roiPoly, rest, recs, tape: tape.filter(q => q.t <= (tGo ?? 0) + 2 / fps), tRest: lastPresent.t, tGo, fps });
 }
 const avg = (a, key) => a.reduce((s, q) => s + q[key], 0) / a.length;
 
+// ---------- Spin (estimated, not measured) ----------
+// Worked out the way budget launch monitors do it: backspin from ball speed and spin loft (dynamic loft minus
+// attack angle), using the TV's club loft when linked, otherwise guessing the club from launch and speed. The
+// constants are fitted to typical tour TrackMan averages (driver ~2,700 rpm, 7-iron ~7,000, wedge ~9,300).
+// Side spin needs a club path (pink tape): face ≈ start direction mostly, then the spin axis tilts by the
+// face-to-path angle relative to spin loft.
+function estimateSpin(r) {
+  if (!(r.speed > 0) || !Number.isFinite(r.launch)) return {};
+  const mph = r.speed * MPH, launch = Math.max(0, r.launch);
+  const linked = conn && conn.open && tv.loft != null && tv.club !== 'P';
+  const isDriver = linked ? tv.club === 'D' : launch < 14 && mph > 125;
+  const isWood = linked ? /W|H/.test(tv.club || '') : false;
+  const attack = r.attack != null ? r.attack : isDriver ? 0 : isWood ? -1.5 : -4;
+  // Launch is roughly 85% of dynamic loft for a driver, ~75% for irons and wedges.
+  const dynLoft = launch / (isDriver ? 0.86 : isWood ? 0.8 : 0.75);
+  const spinLoft = Math.max(4, dynLoft - attack);
+  const k = Math.min(2.5, 0.3 + 0.075 * spinLoft);
+  const total = Math.max(300, Math.min(12000, k * mph * spinLoft));
+  let axis = null, f2p = null;
+  if (r.dir != null && r.clubPath != null) {
+    const face = (r.dir - 0.2 * r.clubPath) / 0.8;
+    f2p = face - r.clubPath;
+    const D = Math.PI / 180;
+    axis = Math.atan(Math.tan(f2p * D) / Math.tan(spinLoft * D)) / D;
+  }
+  const back = axis == null ? total : total * Math.cos(axis * Math.PI / 180);
+  const side = axis == null ? null : total * Math.sin(axis * Math.PI / 180);
+  return { spin: total, backspin: back, sidespin: side, spinAxis: axis, spinClub: linked ? tv.clubName : isDriver ? 'driver (guessed)' : null };
+}
+// Marks pixels (inside roi) that moved from the reference picture toward the ball's colour.
+function blendMask(px, ref, ball, roi, out) {
+  for (let i = 0, j = 0, N = out.length; i < N; i++, j += 4) {
+    out[i] = 0;
+    if (!roi[i]) continue;
+    const dr = px[j] - ref[j], dg = px[j + 1] - ref[j + 1], db = px[j + 2] - ref[j + 2], dd = dr * dr + dg * dg + db * db;
+    if (dd < 900) continue;
+    const vr = ball[0] - ref[j], vg = ball[1] - ref[j + 1], vb = ball[2] - ref[j + 2], vv = vr * vr + vg * vg + vb * vb;
+    if (vv < 1600) continue;
+    const tt = (dr * vr + dg * vg + db * vb) / vv;
+    if (tt < 0.25 || tt > 1.4) continue;
+    const er = dr - tt * vr, eg = dg - tt * vg, eb = db - tt * vb;
+    if (er * er + eg * eg + eb * eb < 0.35 * dd) out[i] = 1;
+  }
+}
 // ---------- Where to look ----------
 function inPoly(x, y, poly) {
   let inside = false;
@@ -988,7 +1045,7 @@ function restArea() {
 // Picture area the ball can fly through in its first 4 feet (all the frames the fit uses): up to 25° either side,
 // -5° to 48° launch.
 function flightArea(rest) {
-  const { PW, PH } = clip, cx = PW / 2, cy = PH / 2, m = 4 * rest.r;
+  const { PW, PH } = clip, cx = PW / 2, cy = PH / 2, m = 6 * rest.r;
   const pts = [[rest.x, rest.y]];
   if (cfg.view === 'ground') {
     const P = poseNow();
@@ -996,7 +1053,7 @@ function flightArea(rest) {
     const P0 = Geo.onPlane(P, rest.x - cx, rest.y - cy, -cfg.ballD / 2000);
     if (!P0) return null;
     const D = Math.PI / 180;
-    for (const th of [-25, -12, 0, 12, 25]) for (const al of [-5, 15, 30, 48]) for (const d of [0.1, 0.4, 0.8, 1.3]) {
+    for (const th of [-25, -12, 0, 12, 25]) for (const al of [-5, 15, 30, 48]) for (const d of [0.1, 0.4, 0.8, 1.3, 2]) {
       const X = [P0[0] + d * Math.cos(al * D) * Math.cos(th * D), P0[1] + d * Math.cos(al * D) * Math.sin(th * D), P0[2] - d * Math.sin(al * D)];
       const c = Geo.toCam(P, X);
       if (c[2] < 0.1) continue;
@@ -1075,6 +1132,7 @@ function finish(d) {
     }
     out.notes.push({ t: 'Side-on gives speed and launch. Film from behind at 45° with the ground rectangle to get direction too.' });
   }
+  Object.assign(out, estimateSpin(out));
   if (out.launch < -3 || (out.dir != null && Math.abs(out.dir) > 35)) out.notes.push({ warn: 1, t: 'That doesn\'t look like a real shot (ball going down or way off line). Usually the corners are in the wrong order or slightly off, or something else yellow got followed. Scrub through the clip: the yellow dots should sit on the ball.' });
   const mph = out.speed * MPH;
   if (mph > 230) out.notes.push({ warn: 1, t: 'That\'s faster than any golf shot. Check "How it was filmed": the frame rate may be set too high.' });
@@ -1090,6 +1148,7 @@ function report(r) {
   notes.innerHTML = '';
   const add = (t, warn) => { const li = document.createElement('li'); li.textContent = t; if (warn) li.className = 'warn'; notes.appendChild(li); };
   if (!r.ok) {
+    $('sSpin').hidden = true; $('sSide').hidden = true;
     ['rSpeed', 'rLaunch', 'rDir', 'rFrames'].forEach(id => ($(id).textContent = '–'));
     $('rDirU').textContent = ''; $('sClub').hidden = true; $('sPath').hidden = true;
     add(r.why, 1); $('bSend').disabled = true;
@@ -1105,6 +1164,15 @@ function report(r) {
   $('sPath').hidden = r.clubPath == null && r.attack == null;
   if (r.clubPath != null) { $('rPathL').textContent = 'Club path'; $('rPath').textContent = Math.abs(r.clubPath).toFixed(1); $('rPathU').textContent = Math.abs(r.clubPath) < 0.5 ? '° square' : `° ${r.clubPath > 0 ? 'in-to-out' : 'out-to-in'}`; }
   else if (r.attack != null) { $('rPathL').textContent = 'Attack angle'; $('rPath').textContent = (r.attack > 0 ? '+' : '') + r.attack.toFixed(1); $('rPathU').textContent = '°'; }
+  $('sSpin').hidden = r.backspin == null;
+  if (r.backspin != null) $('rSpin').textContent = String(Math.round(r.backspin / 50) * 50);
+  $('sSide').hidden = r.backspin == null;
+  if (r.sidespin != null) {
+    const sd = Math.round(Math.abs(r.sidespin) / 25) * 25, right = r.sidespin > 0 === (cfg.hand !== 'L');
+    $('rSide').textContent = sd < 100 ? 'Straight' : String(sd);
+    $('rSideU').textContent = sd < 100 ? '' : `rpm, curves ${r.sidespin > 0 ? 'right' : 'left'} (${right ? 'fade/slice' : 'draw/hook'})`;
+  } else if (r.backspin != null) { $('rSide').textContent = '–'; $('rSideU').textContent = 'needs pink tape on the club'; }
+  if (r.backspin != null) add(`Spin is estimated from launch and speed${r.spinClub ? ` (club: ${r.spinClub})` : ''}, not seen on the ball.`);
   for (const n of r.notes) add(n.t, n.warn);
   $('bSend').disabled = !(conn && conn.open);
   if (cfg.autoSend && conn && conn.open) sendShot(r);
@@ -1113,7 +1181,7 @@ function report(r) {
 
 // ---------- Link to the TV (same as the live cameras) ----------
 let peer = null, conn = null, retry = 0;
-const tv = { mode: 'ball' };
+const tv = { mode: 'ball', club: null, clubName: null, loft: null };
 function setLink(on, txt) { $('linkDot').classList.toggle('on', on); $('linkTxt').textContent = txt; $('bSend').disabled = !(on && result && result.ok); }
 function connect() {
   if (!cfg.code || cfg.code.length !== 4) return;
@@ -1133,7 +1201,7 @@ function dial() {
   conn.on('open', () => { setLink(true, `TV ${cfg.code}`); send({ t: 'hello', role: 'side' }); send({ t: 'status', role: 'side', ready: true }); });
   conn.on('data', m => {
     if (!m || typeof m !== 'object') return;
-    if (m.t === 'state') { tv.mode = ['ball', 'noball', 'compare'].includes(m.mode) ? m.mode : 'ball'; $('tvLine').textContent = String(m.line || ''); }
+    if (m.t === 'state') { tv.mode = ['ball', 'noball', 'compare'].includes(m.mode) ? m.mode : 'ball'; tv.club = typeof m.club === 'string' ? m.club : null; tv.clubName = typeof m.clubName === 'string' ? m.clubName : null; tv.loft = Number.isFinite(m.loft) ? m.loft : null; $('tvLine').textContent = String(m.line || ''); }
     else if (m.t === 'toast') toast(String(m.text || ''), 3000);
   });
   conn.on('close', () => { setLink(false, 'TV disconnected'); retry = setTimeout(connect, 3000); });
@@ -1141,7 +1209,7 @@ function dial() {
 function send(m) { if (conn && conn.open) try { conn.send(m); } catch (e) {} }
 function sendShot(r) {
   if (!r || !r.ok) return;
-  send({ t: 'shot', role: 'side', kind: 'ball', launch: r.launch, speed: r.speed, dir: r.dir, frames: r.frames, src: 'clip' });
+  send({ t: 'shot', role: 'side', kind: 'ball', launch: r.launch, speed: r.speed, dir: r.dir, spin: r.spin ?? null, spinAxis: r.spinAxis ?? null, frames: r.frames, src: 'clip' });
   if (tv.mode === 'compare' && r.clubSpeed != null) send({ t: 'shot', role: 'side', kind: 'club', clubSpeed: r.clubSpeed, attack: r.attack ?? null, height: null, src: 'clip' });
   toast('Sent to the TV.');
 }

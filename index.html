@@ -1648,7 +1648,8 @@ function startLink() {
 }
 function stateMsg() {
   const pin = Math.hypot(hole.cup[0] - ball.x, hole.cup[1] - ball.z);
-  return { t: 'state', putter: isPutter(), mode: settings.mode, line: started ? `Hole ${holeIdx + 1} · Par ${hole.par} · ${club().name} · Pin ${isPutter() ? fmtShort(pin) : fmtLong(pin)} · ${LIE_NAME[surfAt(ball.x, ball.z)] || ''}` : 'Waiting on the TV menu' };
+  const c = club();
+  return { t: 'state', putter: isPutter(), mode: settings.mode, club: c.id, clubName: c.name, loft: c.putter ? null : loftOf(c), line: started ? `Hole ${holeIdx + 1} · Par ${hole.par} · ${club().name} · Pin ${isPutter() ? fmtShort(pin) : fmtLong(pin)} · ${LIE_NAME[surfAt(ball.x, ball.z)] || ''}` : 'Waiting on the TV menu' };
 }
 function broadcast() { const m = stateMsg(); for (const c of conns) try { c.send(m); } catch (e) {} }
 function broadcastToast(text) { for (const c of conns) try { c.send({ t: 'toast', text }); } catch (e) {} }
