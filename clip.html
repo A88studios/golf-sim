@@ -22,6 +22,7 @@
   @media (max-width: 820px) { .grid { grid-template-columns: minmax(0, 1fr); } }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
   #stage { position: relative; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 16 / 9; width: 100%; margin: 0 auto; display: flex; align-items: center; justify-content: center; touch-action: manipulation; }
+  #stage, #cv { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
   #empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); text-align: center; padding: 20px; }
   #empty b { color: var(--ink); font-size: 18px; }
@@ -603,7 +604,7 @@ function draw() {
     ov.forEach((p, i) => { const [x, y] = toScr(r, p); i ? cg.lineTo(x, y) : cg.moveTo(x, y); });
     if (ov.length === 4) cg.closePath();
     cg.stroke();
-    ov.forEach((p, i) => { const [x, y] = toScr(r, p); cg.beginPath(); cg.arc(x, y, 5, 0, 7); cg.fill(); cg.fillText(String(i + 1), x + 8, y - 6); });
+    ov.forEach((p, i) => { const [x, y] = toScr(r, p); if (i === sel && !calib) { cg.save(); cg.strokeStyle = '#ffd34d'; cg.lineWidth = 3; cg.beginPath(); cg.arc(x, y, 12, 0, 7); cg.stroke(); cg.restore(); } cg.beginPath(); cg.arc(x, y, 5, 0, 7); cg.fill(); cg.fillText(String(i + 1), x + 8, y - 6); });
     if (!calib && ov.length === 4) {
       // Arrow toward the target down the middle of the rectangle.
       const a = toScr(r, [(ov[0][0] + ov[3][0]) / 2, (ov[0][1] + ov[3][1]) / 2]), b = toScr(r, [(ov[1][0] + ov[2][0]) / 2, (ov[1][1] + ov[2][1]) / 2]);
@@ -632,8 +633,9 @@ function draw() {
     }
   }
   // Magnifier while placing or dragging a corner.
-  if (drag) {
-    const q = drag.pts[drag.i], [x, y] = toScr(r, q), R = Math.min(56, r.h / 2 - 4), Z = 3;
+  const lp = drag ? drag.pts[drag.i] : sel != null && !calib && savedPts() ? savedPts()[sel] : null;
+  if (lp) {
+    const q = lp, [x, y] = toScr(r, q), R = Math.min(56, r.h / 2 - 4), Z = 3;
     // Beside the finger, on whichever side has room, so the finger never covers it.
     const lx = x > r.w / 2 ? Math.max(R + 4, x - R - 36) : Math.min(r.w - R - 4, x + R + 36), ly = Math.min(r.h - R - 4, Math.max(R + 4, y));
     const hs = (R / Z) * (clip.vw / r.w);
@@ -669,15 +671,16 @@ const G_STEPS = [
 const S_STEPS = ['Lay a club on the mat pointing at the target. Tap its <b>back end</b>.', 'Now tap the <b>end nearer the target</b>.'];
 function calPrompt() {
   const steps = cfg.view === 'ground' ? G_STEPS : S_STEPS;
-  $('calTip').innerHTML = `${steps[calib.pts.length]}<br><small style="font-weight:400;color:var(--muted)">Press and slide to place it exactly.</small><div class="row"><button class="btn small" id="cUndo">Undo</button><button class="btn small" id="cCancel">Cancel</button></div>`;
+  $('calTip').innerHTML = `${steps[calib.pts.length]}<br><small style="font-weight:400;color:var(--muted)">Tap the tape. You can fine-tune any corner afterwards.</small><div class="row"><button class="btn small" id="cUndo">Undo</button><button class="btn small" id="cCancel">Cancel</button></div>`;
   $('calTip').hidden = false;
   $('cUndo').onclick = () => { calib.pts.pop(); calPrompt(); draw(); };
   $('cCancel').onclick = () => { calib = null; $('calTip').hidden = true; draw(); };
 }
-$('bCal').onclick = () => { if (!clip || busy) return; result = null; $('result').hidden = true; calib = { pts: [] }; calPrompt(); draw(); };
+$('bCal').onclick = () => { if (!clip || busy) return; sel = null; result = null; $('result').hidden = true; calib = { pts: [] }; calPrompt(); draw(); };
 // Clears the corners (and the last result) so calibration starts from scratch.
 $('bReset').onclick = () => {
   if (busy) return;
+  sel = null;
   calib = null; $('calTip').hidden = true;
   if (cfg.view === 'ground') { cfg.calG = null; store.set('calG', null); } else { cfg.calS = null; store.set('calS', null); }
   result = null; $('result').hidden = true;
@@ -716,48 +719,81 @@ function pickBall(p) {
   applyBall(); draw();
   if (!busy && calOk()) analyse();
 }
-let drag = null;
+// Corners: tap to place. To fine-tune one, press and slide: it moves at a third of your finger's speed and doesn't
+// jump under your finger, with a magnifier beside it. Tapping a placed corner selects it and shows arrow buttons
+// for 1-pixel nudges, which is the easiest way on a phone. The clip re-analyses when you tap Done.
+let drag = null, sel = null;
 const NEED = () => cfg.view === 'ground' ? 4 : 2;
 const savedPts = () => cfg.view === 'ground' ? cfg.calG : cfg.calS;
-function evPt(e) { const r = stageRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.w)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.h))]; }
+const SLOW = 0.35;
+function evPt(e) { const r = stageRect(); return [(e.clientX - r.left) / r.w, (e.clientY - r.top) / r.h]; }
+const clamp01 = v => Math.min(1, Math.max(0, v));
 cv.addEventListener('pointerdown', e => {
   if (!clip || busy) return;
   const p = evPt(e), r = stageRect();
   if (picking) { pickBall(p); return; }
   const list = calib ? calib.pts : savedPts();
-  let best = -1, bd = 30;
+  let best = -1, bd = 44;
   (list || []).forEach((q, i) => { const d = Math.hypot((q[0] - p[0]) * r.w, (q[1] - p[1]) * r.h); if (d < bd) { bd = d; best = i; } });
-  if (best >= 0) drag = { i: best, pts: list };
-  else if (calib && calib.pts.length < NEED()) { calib.pts.push(p); drag = { i: calib.pts.length - 1, pts: calib.pts }; }
+  if (best >= 0) drag = { i: best, pts: list, start: p, orig: list[best].slice(), moved: false };
+  else if (calib && calib.pts.length < NEED()) { calib.pts.push([clamp01(p[0]), clamp01(p[1])]); drag = { i: calib.pts.length - 1, pts: calib.pts, start: p, orig: calib.pts[calib.pts.length - 1].slice(), moved: true }; }
   else return;
   e.preventDefault();
   try { cv.setPointerCapture(e.pointerId); } catch (x) {}
   draw();
 });
-cv.addEventListener('pointermove', e => { if (!drag) return; drag.pts[drag.i] = evPt(e); draw(); });
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  e.preventDefault();
+  const p = evPt(e), r = stageRect(), dx = p[0] - drag.start[0], dy = p[1] - drag.start[1];
+  if (Math.hypot(dx * r.w, dy * r.h) > 4) drag.moved = true;
+  if (!drag.moved) return;
+  drag.pts[drag.i] = [clamp01(drag.orig[0] + dx * SLOW), clamp01(drag.orig[1] + dy * SLOW)];
+  draw();
+});
 function endDrag() {
   if (!drag) return;
+  const d = drag;
   drag = null;
   if (calib) {
     if (calib.pts.length < NEED()) { calPrompt(); draw(); return; }
     finishCal(calib.pts);
     return;
   }
-  // A saved corner was nudged.
-  store.set(cfg.view === 'ground' ? 'calG' : 'calS', savedPts());
-  draw();
-  if (cfg.view === 'ground' && !poseNow()) { toast('Those corners don\'t make a rectangle. Nudge them back or tap Reset.', 3500); return; }
-  if (!busy) analyse();
+  // A saved corner was tapped or slid: keep it selected with the nudge buttons until Done.
+  if (d.moved) store.set(cfg.view === 'ground' ? 'calG' : 'calS', savedPts());
+  selectCorner(d.i);
 }
 cv.addEventListener('pointerup', endDrag);
 cv.addEventListener('pointercancel', endDrag);
+function selectCorner(i) {
+  sel = i;
+  $('calTip').hidden = false;
+  $('calTip').innerHTML = `Corner ${i + 1}: nudge it onto the tape.<div class="row">
+    <button class="btn small" data-n="-1,0" aria-label="Left">◀</button><button class="btn small" data-n="0,-1" aria-label="Up">▲</button>
+    <button class="btn small" data-n="0,1" aria-label="Down">▼</button><button class="btn small" data-n="1,0" aria-label="Right">▶</button>
+    <button class="btn small acc" id="nDone">Done</button></div>`;
+  $('calTip').querySelectorAll('[data-n]').forEach(b => (b.onclick = () => {
+    const [nx, ny] = b.dataset.n.split(',').map(Number), pts = savedPts();
+    if (!pts || sel == null) return;
+    pts[sel] = [clamp01(pts[sel][0] + nx / clip.PW), clamp01(pts[sel][1] + ny / clip.PH)];
+    store.set(cfg.view === 'ground' ? 'calG' : 'calS', pts);
+    draw();
+  }));
+  $('nDone').onclick = () => {
+    sel = null; $('calTip').hidden = true; draw();
+    if (cfg.view === 'ground' && !poseNow()) { toast('Those corners don\'t make a rectangle. Nudge them back or tap Reset.', 3500); return; }
+    if (!busy) analyse();
+  };
+  draw();
+}
 function finishCal(pts) {
   if (cfg.view === 'ground') {
     cfg.calG = pts; store.set('calG', cfg.calG);
     const P = poseNow();
     if (!P) { toast('Those corners don\'t make a rectangle. Try again.', 3500); cfg.calG = null; calib.pts = []; calPrompt(); draw(); return; }
     if (P.C[2] > 0) toast('The corners look tapped in the wrong order (the camera came out under the floor). Redo them in the order asked.', 5000);
-    else toast(`Calibrated. Camera about ${(-P.C[2] * 39.37).toFixed(0)} in off the ground. You can still drag a corner to nudge it.`, 4000);
+    else toast(`Calibrated. Camera about ${(-P.C[2] * 39.37).toFixed(0)} in off the ground. Tap a corner to nudge it.`, 4000);
   } else { cfg.calS = pts; store.set('calS', cfg.calS); toast('Calibrated. The arrow points at the target.'); }
   calib = null; $('calTip').hidden = true; draw();
   if (!busy && clip) analyse();
